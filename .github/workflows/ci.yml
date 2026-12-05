@@ -78,6 +78,10 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all --check
+      # Workspaces of their own, so `--all` above does not reach them. Run from here, where the
+      # root `rust-toolchain.toml` applies: `fuzz/` pins a nightly without rustfmt.
+      - run: cargo fmt --all --check --manifest-path fuzz/Cargo.toml
+      - run: cargo fmt --all --check --manifest-path bench/Cargo.toml
 
   clippy:
     name: clippy (${{ matrix.name }})
@@ -403,6 +407,135 @@ jobs:
       - run: cargo clippy -p tessera-keys --features windows-cng --all-targets -- -D warnings
       - run: cargo test -p tessera-keys --features windows-cng
 
+  # `fuzz/` is a workspace of its own on a nightly toolchain, so none of the jobs above touch it.
+  #
+  # The replay suite is the gate: every committed seed, everything promoted into `corpus/`, and a
+  # deterministic sweep through the oracles on a plain `cargo test`, no sanitizer involved. The
+  # short campaign after it proves the libFuzzer plumbing still links and gives each target a
+  # brief look; a real hunt is the `fuzz campaign` workflow, dispatched by hand.
+  fuzz:
+    name: fuzz
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: nightly
+          components: clippy, rust-src
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-fuzz
+      - name: Replay the corpus
+        working-directory: fuzz
+        env:
+          # Larger than the local default: this runs once per push, not on every `cargo test`.
+          TESSERA_FUZZ_ITERATIONS: "5000"
+        run: cargo test --locked
+      - name: Lint the oracles
+        working-directory: fuzz
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # The `doc` job cannot reach here: `fuzz/` is a workspace of its own.
+      - name: Document the oracles
+        working-directory: fuzz
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --lib --no-deps
+      # 30 s each keeps the job near ten minutes: `dpop_proof` runs at about 90 executions a
+      # second under the sanitizer, the others far faster.
+      - name: Short campaign
+        run: |
+          set -euo pipefail
+          host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
+          for target in access_token credentials dpop_proof hint http_date revocation_cache session_lifecycle; do
+            cargo +nightly fuzz run --target "$host" "$target" \
+              "fuzz/corpus/$target" "fuzz/seeds/$target" \
+              -- -dict=fuzz/dictionaries/tessera.dict -max_total_time=30
+          done
+
+  # Instruction counts under callgrind, so the threshold does not flake on a shared runner. The
+  # base commit is measured in the same job and saved as a baseline, then the pull request is
+  # compared against it: a bench whose instruction count grows by more than 5% fails the job.
+  # A bench new in the pull request has nothing to compare against and passes.
+  bench:
+    name: bench (instructions)
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      GUNGRAUN_HOME: ${{ runner.temp }}/gungraun
+      # Must match `gungraun` in bench/Cargo.lock.
+      # renovate: datasource=crate depName=gungraun-runner
+      GUNGRAUN_RUNNER_VERSION: 0.20.1
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          rust-src-dir: head
+          cache-workspaces: |
+            head/bench
+            base/bench
+      - name: install valgrind
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q valgrind
+      - name: install gungraun-runner
+        run: cargo install gungraun-runner --locked --version "$GUNGRAUN_RUNNER_VERSION"
+      - name: lint the benches
+        working-directory: head/bench
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # A base from before `bench/` existed has nothing to compare against.
+      - name: measure the base
+        id: base
+        working-directory: base
+        run: |
+          set -euo pipefail
+          if [ -f bench/Cargo.toml ]; then
+            cd bench
+            cargo bench --locked --bench instructions -- --save-baseline=base
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::the base has no bench/ workspace; measuring without a comparison"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: compare the pull request
+        working-directory: head/bench
+        env:
+          PRESENT: ${{ steps.base.outputs.present }}
+        run: |
+          set -euo pipefail
+          if [ "$PRESENT" = "true" ]; then
+            cargo bench --locked --bench instructions -- --baseline=base --callgrind-limits='ir=5%'
+          else
+            cargo bench --locked --bench instructions
+          fi
+
   # The crates resolve as a consumer will take them: a git dependency, outside this workspace.
   consumer-smoke-test:
     name: consumer smoke test
@@ -452,6 +585,8 @@ jobs:
         browser,
         windows-keys,
         consumer-smoke-test,
+        fuzz,
+        bench,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
