@@ -70,7 +70,7 @@ futures-util = "0.3"
 hmac = "0.13"
 http = "1"
 httpdate = "1.0"
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 rand = "0.10"
 # Test-only: checks that published patterns agree with the parsers they describe.
 regex = "1"
