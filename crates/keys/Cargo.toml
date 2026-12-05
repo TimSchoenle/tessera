@@ -1,0 +1,110 @@
+[package]
+# Part of the `tessera` session family, like `tessera-client`: free of Dioxus and of anything
+# named after the product, so it can be lifted into another app by copying the directory.
+name = "tessera-keys"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "DPoP proof keys for the tessera session system: a non-extractable WebCrypto key in IndexedDB, or a software P-256 key for native clients."
+
+# A member of the `web/frontend` workspace by virtue of being a path dependency under its root,
+# like `tessera-client`, so the gates run there cover it. The app turns on `web` for the SPA and
+# `software` for the desktop build.
+
+[features]
+web = [
+    "dep:js-sys",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:web-sys",
+]
+software = ["dep:base64", "dep:getrandom", "dep:p256", "dep:secrecy"]
+# Windows CNG keys (TPM-backed where there is one), with the software key as the fallback. Builds
+# on any target; the backend exists only on Windows.
+windows-cng = ["software", "dep:sha2", "dep:windows"]
+
+[dependencies]
+# The `ProofSigner` contract and `PublicJwk` these backends implement.
+tessera-client = { workspace = true }
+
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+# WebCrypto (key generation, export of the public half, signing, randomness) and IndexedDB (where
+# the non-extractable private key is stored by structured clone). None of these is behind
+# `web_sys_unstable_apis`.
+web-sys = { version = "0.3", features = [
+    "Window", "Crypto", "SubtleCrypto", "CryptoKey", "CryptoKeyPair", "EcKeyGenParams",
+    "EcdsaParams", "JsonWebKey",
+    "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
+    "IdbRequest", "IdbOpenDbRequest",
+], optional = true }
+
+# The desktop phase-1 key (approved in `docs/SESSION_REDESIGN.md` §4.2): signing is native
+# because the desktop HTTP client is native `reqwest`. Both are already in this lockfile.
+# `SigningKey` zeroizes on drop.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+getrandom = { version = "0.4", optional = true }
+# The exported scalar is carried as base64url text in the credential-store document.
+base64 = { version = "0.23", optional = true }
+# The exported scalar never travels as a plain `String` (rule 9).
+secrecy = { version = "0.10", optional = true }
+
+# The browser round trip in `tests/browser.rs`, run by CI's `frontend-browser` job. Approved in
+# `docs/SESSION_REDESIGN.md` §4.2; it must stay on the line matching this lockfile's
+# `wasm-bindgen`. wasm32-only, so host test runs do not build it.
+# NCrypt signs a digest, not a message.
+sha2 = { version = "0.11", optional = true }
+
+# The NCrypt calls behind `windows-cng`. Every call is `unsafe`, so it is confined to
+# `src/windows.rs` (see the lint table below).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", optional = true, features = ["Win32_Security_Cryptography"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+# The test verifies a proof with the browser's own ECDSA, which needs the import and verify APIs.
+web-sys = { version = "=0.3.107", features = ["EcKeyImportParams", "IdbFactory", "IdbOpenDbRequest"] }
+base64 = "=0.23.1"
+# Overlapping stores, and a future dropped mid-await, in the browser tests.
+futures-util = "=0.3.34"
+
+# Not `workspace = true`: Cargo refuses a manifest that inherits the workspace table and sets a
+# lint of its own, and this crate must set `unsafe_code` (see `src/windows.rs`). A copy of the
+# workspace's tables, kept one entry per line for `tests/lint_parity.rs`.
+[lints.rust]
+# The one divergence: `deny`, not `forbid`, so `src/windows.rs` alone can lift it with a narrow
+# `#[expect]` around NCrypt's FFI. `tests/lint_parity.rs` holds the rest to the workspace's table.
+unsafe_code = "deny"
+unreachable_pub = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+# `#[expect(…, reason = "…")]`, never a bare `#[allow(…)]`: an `expect` warns once its claim
+# stops holding.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Duplicate transitive versions are budgeted in `deny.toml`, with a reason per skip.
+multiple_crate_versions = "allow"
+must_use_candidate = "allow"
+# The doc-comment gate (TimSchoenle/actions docs/doc-comments/RUST.md). `pedantic` carries some
+# of these; naming them keeps them if the group changes.
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+doc_markdown = "warn"
+too_long_first_doc_paragraph = "warn"
+doc_link_with_quotes = "warn"
+doc_broken_link = "warn"
+doc_include_without_cfg = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+unescaped_backticks = "warn"
