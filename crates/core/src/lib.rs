@@ -5,10 +5,19 @@
 //! Host-agnostic: a host supplies its subject type ([`Subject`]), its own claims (flattened
 //! beside the reserved ones, [`RESERVED_CLAIMS`]), its storage ([`Store`]) and, if it likes, its
 //! own signer ([`TokenSigner`]). Tokens can be sender-constrained with `DPoP` ([`dpop`]).
+//!
+//! # Features
+//!
+//! - `serde`: [`Policy`] and [`dpop::DpopSettings`] read from and write to configuration, with
+//!   durations as strings such as `15m` (the `duration` module).
+//! - `describe`: both also implement `terrace_describe::Describe`, so terrace-config can render
+//!   their reference table, JSON Schema and contract. Pulls `terrace-describe` from git.
 
 mod cache;
 mod device;
 pub mod dpop;
+#[cfg(feature = "serde")]
+pub mod duration;
 mod gate;
 mod keys;
 pub mod opaque;
@@ -25,7 +34,7 @@ pub use device::{BrowserFamily, DeviceLabel, OsFamily};
 pub use gate::{AdmitError, Admitted, Gate, Presented, Rejection};
 pub use keys::{KeyError, MIN_KEY_BYTES, NonceKeys};
 pub use opaque::{HandleHasher, HandleScheme};
-pub use policy::Policy;
+pub use policy::{Policy, PolicyError};
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
 pub use sessions::{
     AccessTokenType, Admission, AuditEvent, EndReason, Ended, Host, HostReason, InvalidReason,

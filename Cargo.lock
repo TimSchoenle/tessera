@@ -3273,6 +3273,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "terrace-describe"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.0#7f5ad2affe3fb0e9000b519473787be64b23fc41"
+dependencies = [
+ "serde",
+ "serde_json",
+ "terrace-describe-macros",
+]
+
+[[package]]
+name = "terrace-describe-macros"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.0#7f5ad2affe3fb0e9000b519473787be64b23fc41"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "tessera-axum"
 version = "0.1.0"
 dependencies = [
@@ -3320,11 +3340,13 @@ dependencies = [
  "hmac 0.13.0",
  "jsonwebtoken",
  "rand 0.10.4",
+ "regex",
  "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "subtle",
+ "terrace-describe",
  "thiserror",
  "time",
  "url",
@@ -3336,7 +3358,9 @@ name = "tessera-feed"
 version = "0.1.0"
 dependencies = [
  "secrecy",
+ "serde",
  "serde_json",
+ "terrace-describe",
  "tessera-core",
  "thiserror",
  "time",

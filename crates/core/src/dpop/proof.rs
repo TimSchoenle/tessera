@@ -8,6 +8,7 @@ use super::key::{
     access_token_hash, canonical_coordinate, proof_algorithm, proof_key_thumbprint, thumbprint,
 };
 use super::nonce::Nonces;
+use crate::keys::NonceKeys;
 use base64::Engine as _;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{DecodingKey, Validation, decode, decode_header};
@@ -27,6 +28,106 @@ pub struct DpopConfig {
     pub iat_window: Duration,
     /// The nonce buckets.
     pub nonces: Nonces,
+}
+
+/// The part of a [`DpopConfig`] a deployment configures, without the nonce keys.
+///
+/// With the `serde` feature it reads from configuration: `origin` is required, the durations are
+/// strings such as `2m` and default to [`Self::DEFAULT_IAT_WINDOW`] and
+/// [`Self::DEFAULT_NONCE_BUCKET`]. The keys come from wherever the application keeps secrets;
+/// [`Self::into_config`] joins the two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+// The `Authenticator` holding the resulting `DpopConfig` is built once.
+#[cfg_attr(
+    feature = "describe",
+    derive(terrace_describe::Describe),
+    config(reload = "restart")
+)]
+pub struct DpopSettings {
+    /// The public origin (and any path prefix) proofs name, such as `https://app.example.com`.
+    /// Configured, never read from the request's `Host`, which the client controls.
+    #[cfg_attr(feature = "describe", config(scalar_from = "UrlText"))]
+    pub origin: Url,
+    /// How far a proof's `iat` may stray from the server's clock. Wide, because the nonce supplies
+    /// freshness.
+    #[cfg_attr(
+        feature = "serde",
+        serde(with = "crate::duration", default = "DpopSettings::default_iat_window")
+    )]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
+    pub iat_window: Duration,
+    /// The length of one nonce bucket. A nonce is accepted for between one and two buckets.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            with = "crate::duration",
+            default = "DpopSettings::default_nonce_bucket"
+        )
+    )]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
+    pub nonce_bucket: Duration,
+}
+
+/// The wire form of [`DpopSettings::origin`]: a URL string, as `url`'s `Deserialize` reads it.
+///
+/// No pattern: `url` accepts more spellings than a portable pattern could state without refusing
+/// some of them.
+#[cfg(feature = "describe")]
+#[derive(Debug)]
+pub struct UrlText;
+
+#[cfg(feature = "describe")]
+impl terrace_describe::Scalar for UrlText {
+    const FORM: terrace_describe::Form =
+        terrace_describe::Form::string("url").examples(&["https://app.example.com"]);
+}
+
+impl DpopSettings {
+    /// The `iat_window` used when none is configured.
+    pub const DEFAULT_IAT_WINDOW: Duration = Duration::minutes(5);
+    /// The `nonce_bucket` used when none is configured.
+    pub const DEFAULT_NONCE_BUCKET: Duration = Duration::minutes(2);
+
+    /// Settings for `origin`, with the default window and bucket.
+    #[must_use]
+    pub const fn new(origin: Url) -> Self {
+        Self {
+            origin,
+            iat_window: Self::DEFAULT_IAT_WINDOW,
+            nonce_bucket: Self::DEFAULT_NONCE_BUCKET,
+        }
+    }
+
+    /// The verification config these settings describe, issuing nonces under `keys`.
+    #[must_use]
+    pub fn into_config(self, keys: NonceKeys) -> DpopConfig {
+        DpopConfig {
+            origin: self.origin,
+            iat_window: self.iat_window,
+            nonces: Nonces::new(self.nonce_bucket, keys),
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    const fn default_iat_window() -> Duration {
+        Self::DEFAULT_IAT_WINDOW
+    }
+
+    #[cfg(feature = "serde")]
+    const fn default_nonce_bucket() -> Duration {
+        Self::DEFAULT_NONCE_BUCKET
+    }
 }
 
 impl DpopConfig {
@@ -689,5 +790,81 @@ mod tests {
             parts[2]
         );
         assert_eq!(run(&forged, &check(None, None)), Err(DpopError::Signature));
+    }
+
+    #[test]
+    fn settings_build_the_config_they_describe() {
+        let keys = crate::NonceKeys::new(
+            SecretSlice::from(b"nonce-key-0123456789abcdefghijkl".to_vec()),
+            None,
+        )
+        .expect("keys");
+        let built = DpopSettings::new(Url::parse(ORIGIN).expect("origin")).into_config(keys);
+        let expected = config();
+        assert_eq!(built.origin, expected.origin);
+        assert_eq!(built.iat_window, expected.iat_window);
+        assert_eq!(built.nonces.lifetime(), expected.nonces.lifetime());
+        // Same bucket and keys, so the same nonce.
+        assert_eq!(
+            built.nonces.issue("jkt", now()),
+            expected.nonces.issue("jkt", now())
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn settings_read_from_configuration() {
+        let read: DpopSettings =
+            serde_json::from_str(r#"{"origin": "https://reader.example"}"#).expect("defaults");
+        assert_eq!(read, DpopSettings::new(Url::parse(ORIGIN).expect("origin")));
+
+        let read: DpopSettings = serde_json::from_str(
+            r#"{"origin": "https://reader.example/app/", "iat_window": "1m", "nonce_bucket": "30s"}"#,
+        )
+        .expect("explicit");
+        assert_eq!(read.origin.path(), "/app/");
+        assert_eq!(read.iat_window, Duration::minutes(1));
+        assert_eq!(read.nonce_bucket, Duration::seconds(30));
+
+        for refused in [
+            "{}",
+            r#"{"origin": "not a url"}"#,
+            r#"{"origin": "https://reader.example", "nonce_bucket": "-1m"}"#,
+            r#"{"origin": "https://reader.example", "nonces": "2m"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<DpopSettings>(refused).is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    #[cfg(feature = "describe")]
+    #[test]
+    fn settings_describe_every_key_they_read() {
+        use terrace_describe::{Description, Node, Reload, Scalar as _};
+
+        let description = Description::of::<DpopSettings>();
+        let [Node::Reload(Reload::Restart, inner)] = description.nodes.as_slice() else {
+            panic!("not one restart scope: {description:?}");
+        };
+        let [Node::DenyUnknownFields, keys @ ..] = inner.nodes.as_slice() else {
+            panic!("unknown keys are not refused: {inner:?}");
+        };
+        let fields: Vec<_> = keys
+            .iter()
+            .map(|node| match node {
+                Node::Field(field) => field,
+                other => panic!("not a key: {other:?}"),
+            })
+            .collect();
+        let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, ["origin", "iat_window", "nonce_bucket"]);
+        let required: Vec<bool> = fields.iter().map(|field| field.required).collect();
+        assert_eq!(required, [true, false, false]);
+        assert_eq!(fields[0].form, Some(UrlText::FORM));
+        assert_eq!(fields[1].form, Some(crate::duration::DurationText::FORM));
+        assert_eq!(fields[2].form, Some(crate::duration::DurationText::FORM));
+        assert!(fields.iter().all(|field| !field.docs.is_empty()));
     }
 }
