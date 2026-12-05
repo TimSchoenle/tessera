@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>TimSchoenle/actions//configs/renovate/default",
+    "github>TimSchoenle/actions//configs/renovate/rust-toolchain",
+    "customManagers:githubActionsVersions"
+  ],
+  "packageRules": [
+    {
+      "description": "The MSRV is a compatibility promise, not a dependency: `rust-version` in Cargo.toml, the MSRV badge rendered into the README and the `msrv` CI job move together, as a decision.",
+      "matchManagers": ["cargo"],
+      "matchDepTypes": ["rust-version"],
+      "enabled": false
+    },
+    {
+      "description": "`tessera-keys`' browser tests pin `wasm-bindgen-test` and `web-sys` exactly to the line the lockfile's `wasm-bindgen` is on, and CI installs the matching `wasm-bindgen-cli`. They move together or the browser job breaks.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["wasm-bindgen", "wasm-bindgen-test", "web-sys", "js-sys", "wasm-bindgen-futures"],
+      "groupName": "wasm-bindgen"
+    }
+  ]
+}
