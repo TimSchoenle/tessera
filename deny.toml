@@ -1,0 +1,99 @@
+# cargo-deny configuration: `cargo deny check` in CI's `deny` job, with `-D unnecessary-skip` so a
+# skip that no longer matches anything fails. The Generate workflow prunes those automatically.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# Every entry: why no fix is possible, why it is not exploitable here, a review date. When the
+# reasoning stops being true, delete the entry and let the gate go red; do not extend the date.
+ignore = [
+    # RUSTSEC-2023-0071: Marvin timing sidechannel in `rsa` private-key operations, reached only
+    # through `jsonwebtoken`'s `rust_crypto` feature, which has no release without it. No crate
+    # here accepts or holds an RSA key: access tokens are EdDSA or ES256, the refresh MAC is
+    # HS256. Re-review 2027-03-05, or if an RSA algorithm is ever accepted.
+    "RUSTSEC-2023-0071",
+
+    # RUSTSEC-2026-0387: timing variability in `crypto-bigint` 0.5, reached through
+    # `elliptic-curve` 0.13 under `jsonwebtoken`; the fix is in 0.7, which the 0.13 curve crates
+    # cannot take. ES256 access-token keys are verify-only here (public data). The one secret
+    # scalar that passes through it is `tessera_core::dpop::ProofKey`, used by tests and the
+    # example; real clients sign proofs with `tessera-keys` (`p256` 0.14, patched) or WebCrypto.
+    # Re-review 2027-03-05, when `jsonwebtoken` moves to `elliptic-curve` 0.14, or if `ProofKey`
+    # gains a production caller.
+    "RUSTSEC-2026-0387",
+
+    # RUSTSEC-2026-0620: wrong scalar multiplication in `curve25519-dalek` 4's AVX-512 backend,
+    # which `ed25519-dalek` 2 requires; the fix is 5.1 only. That backend compiles only on a
+    # nightly toolchain, and `rust-toolchain.toml` pins stable. A consumer building token signing
+    # on nightly is exposed until both move to `curve25519-dalek` 5. Re-review 2027-03-05.
+    "RUSTSEC-2026-0620",
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+# The workspace's own crates are `publish = false`; their MIT licence is checked by review.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { crate = "openssl-sys", reason = "every TLS path here is rustls; a consumer should not inherit OpenSSL from a session library" },
+    { crate = "native-tls", reason = "pulls openssl-sys; use rustls" },
+]
+# Two RustCrypto generations side by side: `jsonwebtoken` is on the 0.10 digest / 0.13 curve
+# line, everything else on the current one; `hashbrown`, `socket2`, `syn` and `windows-*` are the
+# usual ecosystem splits. Each entry goes when its crate converges; the
+# Generate workflow prunes entries that stopped matching.
+skip = [
+    { crate = "base16ct" },
+    { crate = "base64" },
+    { crate = "block-buffer" },
+    { crate = "const-oid" },
+    { crate = "cpufeatures" },
+    { crate = "crypto-bigint" },
+    { crate = "crypto-common" },
+    { crate = "der" },
+    { crate = "digest" },
+    { crate = "ecdsa" },
+    { crate = "elliptic-curve" },
+    { crate = "ff" },
+    { crate = "getrandom" },
+    { crate = "group" },
+    { crate = "hashbrown" },
+    { crate = "hkdf" },
+    { crate = "hmac" },
+    { crate = "p256" },
+    { crate = "primeorder" },
+    { crate = "rand" },
+    { crate = "rand_core" },
+    { crate = "rfc6979" },
+    { crate = "sec1" },
+    { crate = "sha2" },
+    { crate = "signature" },
+    { crate = "socket2" },
+    { crate = "syn" },
+    { crate = "windows-link" },
+    { crate = "windows-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
