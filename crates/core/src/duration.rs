@@ -174,28 +174,31 @@ pub mod std_time {
     }
 }
 
-/// Reports one configuration key holding a duration to a `terrace_describe::Sink`.
+/// The wire form [`serialize`] and [`deserialize`] give a duration, for
+/// `#[config(scalar_from = "tessera_core::duration::DurationText")]` (`describe` feature).
 ///
-/// The key is a string, documented as `docs` followed by a sentence naming the format, in the
-/// same paragraph so a reference table that shows only the first one still shows it.
-///
-/// For a hand-written `Describe`, since the derive refuses a `Duration` field: it cannot tell a
-/// type name's shape. The format goes in the docs rather than in a `note`, which terrace-config
-/// renders as the meaning of the default.
+/// Its pattern accepts every string [`parse`] accepts, white space included; it also accepts a
+/// total too long to hold, which only [`parse`] can refuse.
 #[cfg(feature = "describe")]
-pub fn describe_key(sink: &mut terrace_describe::Sink, name: &str, docs: &str, required: bool) {
-    let docs = format!("{docs} A duration, such as `30s`, `15m`, `1h 30m` or `90d`.");
-    sink.leaf(
-        terrace_describe::Leaf::new(name)
-            .docs(&docs)
-            .ty("String")
-            .required(required),
-    );
+#[derive(Debug)]
+pub struct DurationText;
+
+#[cfg(feature = "describe")]
+impl terrace_describe::Scalar for DurationText {
+    const FORM: terrace_describe::Form = terrace_describe::Form::string("duration")
+        .pattern(DURATION_PATTERN)
+        .examples(&["30s", "15m", "1h 30m", "90d"]);
 }
+
+/// [`DurationText`]'s pattern: the grammar of [`parse`] in the portable subset terrace-config
+/// enforces, so its white space is the ASCII white space [`u8::is_ascii_whitespace`] skips, spelled
+/// out rather than `\s`.
+#[cfg(any(feature = "describe", test))]
+const DURATION_PATTERN: &str = "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$";
 
 #[cfg(test)]
 mod tests {
-    use super::{DurationError, format, parse};
+    use super::{DURATION_PATTERN, DurationError, format, parse};
     use core::time::Duration;
     use serde::{Deserialize, Serialize};
 
@@ -317,5 +320,65 @@ mod tests {
             assert_eq!(parse(&format(duration)), Ok(duration), "{duration:?}");
         }
         assert_eq!(parse(&format(Duration::MAX)), Ok(Duration::MAX));
+    }
+
+    /// The published pattern never refuses what `parse` accepts, and accepts nothing more than a
+    /// total too long to hold. Strings are drawn from the grammar's own alphabet plus a few that
+    /// are not in it, so most are near misses.
+    #[test]
+    fn the_pattern_agrees_with_the_parser() {
+        const PIECES: [&str; 22] = [
+            "0",
+            "1",
+            "7",
+            "15",
+            "90",
+            "18446744073709551616",
+            "ns",
+            "us",
+            "ms",
+            "s",
+            "m",
+            "h",
+            "d",
+            " ",
+            "\t",
+            "\n",
+            "\r",
+            "\u{c}",
+            "\u{b}",
+            "-",
+            ".",
+            "x",
+        ];
+        let pattern = regex::Regex::new(DURATION_PATTERN).expect("the pattern compiles");
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut accepted = 0;
+        for _ in 0..50_000 {
+            let len = usize::try_from(next() % 7).expect("small");
+            let text: String = (0..len)
+                .map(|_| PIECES[usize::try_from(next() % 22).expect("small")])
+                .collect();
+            let parsed = parse(&text);
+            let matched = pattern.is_match(&text);
+            match parsed {
+                Ok(_) => {
+                    accepted += 1;
+                    assert!(matched, "the pattern refuses `{text:?}`, which parses");
+                }
+                Err(DurationError::Overflow) => {}
+                Err(error) => assert!(!matched, "the pattern accepts `{text:?}`: {error}"),
+            }
+        }
+        assert!(
+            accepted > 1_000,
+            "the sweep reached too few valid strings: {accepted}"
+        );
     }
 }

@@ -434,6 +434,10 @@ fn config_describes_every_key_it_reads() {
         .map(|node| match node {
             Node::Field(field) => {
                 assert!(!field.required, "`{}` is required", field.name);
+                assert_eq!(
+                    field.form,
+                    Some(<tessera_core::duration::DurationText as terrace_describe::Scalar>::FORM)
+                );
                 assert!(!field.docs.is_empty(), "`{}` is undocumented", field.name);
                 field.name.as_str()
             }

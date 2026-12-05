@@ -16,9 +16,12 @@ repository = "https://github.com/TimSchoenle/tessera"
 tessera-core = { path = "../../crates/core", features = ["describe"] }
 tessera-feed = { path = "../../crates/feed", features = ["describe"] }
 # Must pin a release that depends on the same `terrace-describe` tag as tessera's workspace
-# manifest (`terrace-describe-v1.0.1`): Cargo does not unify git dependencies across tags, and two
+# manifest (`terrace-describe-v1.1.0`): Cargo does not unify git dependencies across tags, and two
 # copies of the trait would not satisfy each other.
-terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.19.0", default-features = false, features = ["loader", "schema-cli"] }
+#
+# Temporarily the head of terrace-config#456, which renders `Scalar` forms, until a release
+# containing it is tagged. Replace with that tag (here and below) before merging.
+terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", rev = "b043ba6ba60d18076dbb9e3f52058b6aa59fd54d", default-features = false, features = ["loader", "schema-cli"] }
 
 # Restated rather than inherited; must not drift below the root manifest's.
 secrecy = "0.10"
@@ -27,7 +30,7 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.19.0", default-features = false, features = ["loader", "schema-cli", "testing"] }
+terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", rev = "b043ba6ba60d18076dbb9e3f52058b6aa59fd54d", default-features = false, features = ["loader", "schema-cli", "testing"] }
 time = "0.3"
 
 [lints.rust]

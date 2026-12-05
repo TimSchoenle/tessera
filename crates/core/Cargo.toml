@@ -48,6 +48,8 @@ uuid = { workspace = true }
 [dev-dependencies]
 # `block_on` for the async tests, so the crate needs no runtime to test itself.
 futures-executor = { workspace = true }
+# Holds `duration`'s published pattern to the parser it describes.
+regex = { workspace = true }
 
 [lints]
 workspace = true

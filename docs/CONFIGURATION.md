@@ -36,7 +36,10 @@ and a day is 86 400 seconds. There is no sign and no fraction, so a configured d
 negative. A bare number such as `900` is refused rather than guessed at.
 
 `tessera_core::duration` holds the parser and the `serde(with = "…")` modules, for an
-application's own durations.
+application's own durations. With `describe`, `tessera_core::duration::DurationText` publishes the
+format as a `Scalar` form, so terrace-config's JSON Schema holds each duration key to a string
+pattern: point an application's own duration fields at it with
+`#[config(scalar_from = "tessera_core::duration::DurationText")]`.
 
 ## Checking a policy
 
@@ -84,7 +87,8 @@ table, the example file and the JSON Schema.
 
 terrace-describe is a git dependency, and Cargo does not unify git dependencies across tags. The
 application must use a terrace-config release that depends on the same terrace-describe tag as
-tessera, which is `terrace-describe-v1.0.1`. terrace-config `v0.19.0` does. With mismatched tags
+tessera, which is `terrace-describe-v1.1.0`, the first with the `Scalar` forms tessera's
+durations and URL publish. With mismatched tags
 the build fails, because tessera's `Describe` is then a different trait from the one
 terrace-config asks for.
 

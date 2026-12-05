@@ -14,8 +14,6 @@
 //!   their reference table, JSON Schema and contract. Pulls `terrace-describe` from git.
 
 mod cache;
-#[cfg(feature = "describe")]
-mod describe;
 mod device;
 pub mod dpop;
 #[cfg(feature = "serde")]

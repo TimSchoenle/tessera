@@ -19,6 +19,8 @@ pub use htu::normalise_htu;
 pub use jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
 pub use key::{ProofKey, access_token_hash, proof_key_thumbprint, thumbprint};
 pub use nonce::Nonces;
+#[cfg(feature = "describe")]
+pub use proof::UrlText;
 pub(crate) use proof::check_proof;
 pub use proof::{
     DpopConfig, DpopSettings, ProofCheck, VerifiedProof, changes_state, claim_shared, verify_proof,

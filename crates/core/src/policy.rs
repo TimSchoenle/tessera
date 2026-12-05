@@ -13,27 +13,58 @@ use time::Duration;
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+// `Sessions` and `RevocationCache` take the policy by value when they are built.
+#[cfg_attr(
+    feature = "describe",
+    derive(terrace_describe::Describe),
+    config(reload = "restart")
+)]
 pub struct Policy {
     /// An access token's lifetime.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub access_ttl: Duration,
     /// Clock skew tolerated on `exp` across replicas.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub leeway: Duration,
     /// A session ends after this long without a refresh.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub idle: Duration,
     /// A session ends this long after it began, however active.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub absolute: Duration,
     /// How long after its own rotation a refresh token is still honoured, absorbing a raced or
     /// interrupted rotation instead of treating an honest retry as theft.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub rotation_grace: Duration,
     /// How long the change feed may be silent before the cache stops trusting itself.
     #[cfg_attr(feature = "serde", serde(with = "crate::duration"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub revocation_lag: Duration,
     /// Most markers the cache holds before it stops trusting itself.
+    #[cfg_attr(feature = "describe", config(range(min = 1)))]
     pub cache_cap: usize,
 }
 
@@ -227,5 +258,47 @@ mod tests {
         let mut unknown = serde_json::to_value(policy()).unwrap();
         unknown["acess_ttl"] = "15m".into();
         assert!(serde_json::from_value::<Policy>(unknown).is_err());
+    }
+
+    /// Every key the derive reports is one `Serialize` writes, in a `restart` scope that refuses
+    /// unknown keys, and every duration carries `DurationText`'s form.
+    #[cfg(feature = "describe")]
+    #[test]
+    fn describes_every_key_it_reads() {
+        use terrace_describe::{Description, Node, Reload, Scalar as _};
+
+        let description = Description::of::<Policy>();
+        let [Node::Reload(Reload::Restart, inner)] = description.nodes.as_slice() else {
+            panic!("not one restart scope: {description:?}");
+        };
+        let [Node::DenyUnknownFields, keys @ ..] = inner.nodes.as_slice() else {
+            panic!("unknown keys are not refused: {inner:?}");
+        };
+        let mut described = Vec::new();
+        for node in keys {
+            let Node::Field(field) = node else {
+                panic!("not a key: {node:?}");
+            };
+            assert!(field.required, "`{}` is not required", field.name);
+            assert!(!field.docs.is_empty(), "`{}` is undocumented", field.name);
+            if field.name == "cache_cap" {
+                assert!(field.form.is_none() && field.bounds.is_some());
+            } else {
+                assert_eq!(
+                    field.form,
+                    Some(crate::duration::DurationText::FORM),
+                    "{}",
+                    field.name
+                );
+            }
+            described.push(field.name.clone());
+        }
+        described.sort();
+        let serde_json::Value::Object(written) = serde_json::to_value(policy()).unwrap() else {
+            panic!("not an object");
+        };
+        let mut read: Vec<String> = written.keys().cloned().collect();
+        read.sort();
+        assert_eq!(described, read);
     }
 }

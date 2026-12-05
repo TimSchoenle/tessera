@@ -101,16 +101,34 @@ pub trait ChangeSource: Send + Sync {
     derive(serde::Serialize, serde::Deserialize),
     serde(default, deny_unknown_fields)
 )]
+// `run_feed` reads it once, when it starts.
+#[cfg_attr(
+    feature = "describe",
+    derive(terrace_describe::Describe),
+    config(reload = "restart")
+)]
 pub struct FeedConfig {
     /// How often a heartbeat is requested, which must come back on the subscription. Keep it
     /// below half the policy's `revocation_lag`.
     #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "tessera_core::duration::DurationText")
+    )]
     pub heartbeat: Duration,
     /// How often the whole marker window is also read directly, in case a hint was lost.
     #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "tessera_core::duration::DurationText")
+    )]
     pub poll: Duration,
     /// How long to wait before resubscribing after a failure.
     #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "tessera_core::duration::DurationText")
+    )]
     pub reconnect_delay: Duration,
 }
 
@@ -139,37 +157,6 @@ impl FeedConfig {
                 .min(policy.revocation_lag.unsigned_abs() / 2),
             ..defaults
         }
-    }
-}
-
-/// Hand-written, as for `tessera_core`'s settings: the derive refuses a `Duration` field.
-#[cfg(feature = "describe")]
-impl terrace_describe::Describe for FeedConfig {
-    fn describe(sink: &mut terrace_describe::Sink) {
-        use tessera_core::duration::describe_key;
-        // `run_feed` reads it once, when it starts.
-        sink.reload(terrace_describe::Reload::Restart, |sink| {
-            sink.deny_unknown_fields();
-            describe_key(
-                sink,
-                "heartbeat",
-                "How often a heartbeat is requested, which must come back on the subscription. \
-                 Keep it below half the policy's `revocation_lag`.",
-                false,
-            );
-            describe_key(
-                sink,
-                "poll",
-                "How often the whole marker window is also read directly, in case a hint was lost.",
-                false,
-            );
-            describe_key(
-                sink,
-                "reconnect_delay",
-                "How long to wait before resubscribing after a failure.",
-                false,
-            );
-        });
     }
 }
 

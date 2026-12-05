@@ -72,6 +72,8 @@ http = "1"
 httpdate = "1.0"
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 rand = "0.10"
+# Test-only: checks that published patterns agree with the parsers they describe.
+regex = "1"
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -79,7 +81,7 @@ sha2 = "0.11"
 # Git-only, like terrace-config itself: every crate in an application's build must name this same
 # tag, because Cargo does not unify git dependencies across tags. `version` is what a crates.io
 # publish would resolve, once terrace-describe is released there.
-terrace-describe = { git = "https://github.com/TimSchoenle/terrace-config", tag = "terrace-describe-v1.0.1", version = "1.0.1" }
+terrace-describe = { git = "https://github.com/TimSchoenle/terrace-config", tag = "terrace-describe-v1.1.0", version = "1.1.0" }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "json", "macros", "migrate"] }
 testcontainers = "=0.27.3"
 testcontainers-modules = "=0.15.0"

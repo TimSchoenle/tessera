@@ -39,15 +39,26 @@ pub struct DpopConfig {
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]
+// The `Authenticator` holding the resulting `DpopConfig` is built once.
+#[cfg_attr(
+    feature = "describe",
+    derive(terrace_describe::Describe),
+    config(reload = "restart")
+)]
 pub struct DpopSettings {
     /// The public origin (and any path prefix) proofs name, such as `https://app.example.com`.
     /// Configured, never read from the request's `Host`, which the client controls.
+    #[cfg_attr(feature = "describe", config(scalar_from = "UrlText"))]
     pub origin: Url,
     /// How far a proof's `iat` may stray from the server's clock. Wide, because the nonce supplies
     /// freshness.
     #[cfg_attr(
         feature = "serde",
         serde(with = "crate::duration", default = "DpopSettings::default_iat_window")
+    )]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
     )]
     pub iat_window: Duration,
     /// The length of one nonce bucket. A nonce is accepted for between one and two buckets.
@@ -58,7 +69,25 @@ pub struct DpopSettings {
             default = "DpopSettings::default_nonce_bucket"
         )
     )]
+    #[cfg_attr(
+        feature = "describe",
+        config(scalar_from = "crate::duration::DurationText")
+    )]
     pub nonce_bucket: Duration,
+}
+
+/// The wire form of [`DpopSettings::origin`]: a URL string, as `url`'s `Deserialize` reads it.
+///
+/// No pattern: `url` accepts more spellings than a portable pattern could state without refusing
+/// some of them.
+#[cfg(feature = "describe")]
+#[derive(Debug)]
+pub struct UrlText;
+
+#[cfg(feature = "describe")]
+impl terrace_describe::Scalar for UrlText {
+    const FORM: terrace_describe::Form =
+        terrace_describe::Form::string("url").examples(&["https://app.example.com"]);
 }
 
 impl DpopSettings {
@@ -720,5 +749,34 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[cfg(feature = "describe")]
+    #[test]
+    fn settings_describe_every_key_they_read() {
+        use terrace_describe::{Description, Node, Reload, Scalar as _};
+
+        let description = Description::of::<DpopSettings>();
+        let [Node::Reload(Reload::Restart, inner)] = description.nodes.as_slice() else {
+            panic!("not one restart scope: {description:?}");
+        };
+        let [Node::DenyUnknownFields, keys @ ..] = inner.nodes.as_slice() else {
+            panic!("unknown keys are not refused: {inner:?}");
+        };
+        let fields: Vec<_> = keys
+            .iter()
+            .map(|node| match node {
+                Node::Field(field) => field,
+                other => panic!("not a key: {other:?}"),
+            })
+            .collect();
+        let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, ["origin", "iat_window", "nonce_bucket"]);
+        let required: Vec<bool> = fields.iter().map(|field| field.required).collect();
+        assert_eq!(required, [true, false, false]);
+        assert_eq!(fields[0].form, Some(UrlText::FORM));
+        assert_eq!(fields[1].form, Some(crate::duration::DurationText::FORM));
+        assert_eq!(fields[2].form, Some(crate::duration::DurationText::FORM));
+        assert!(fields.iter().all(|field| !field.docs.is_empty()));
     }
 }
