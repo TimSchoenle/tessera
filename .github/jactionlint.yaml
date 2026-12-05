@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/v2.5.0/schema/jactionlint-config.json
+#
+# Read by the "Action Lint" job in .github/workflows/security.yml and by a local `jactionlint` run.
+profile: pedantic
+
+rules:
+  # The implicit shell is `bash -e {0}`; pipeline-without-pipefail flags each pipeline that needs
+  # `set -o pipefail` instead of requiring `shell: bash` on every step.
+  require-shell: off
+  # `if: steps.x.outputs.y == 'true'` is valid syntax, and the workflows write conditions both ways.
+  require-expression-wrapping: off
+  # The workflows track ubuntu-latest, so image moves arrive without a commit per job.
+  mutable-runner-label: off
+
