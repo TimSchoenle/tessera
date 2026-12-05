@@ -78,6 +78,7 @@ async fn shared() -> &'static Shared {
         };
         let port = container.get_host_port_ipv4(5432).await.expect("port");
         let base_url = format!("postgres://postgres:postgres@{host}:{port}");
+        await_ready(&base_url).await;
         sweep(&base_url).await;
         Shared {
             _container: container,
@@ -85,6 +86,29 @@ async fn shared() -> &'static Shared {
         }
     })
     .await
+}
+
+/// Blocks until Postgres accepts a connection on `base_url`.
+///
+/// A reused container is returned without its readiness check, so a test process that lost the
+/// creation race could connect while the winner's Postgres was still in its init restart, and
+/// fail with a connection reset.
+async fn await_ready(base_url: &str) {
+    let url = format!("{base_url}/postgres");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match PgConnection::connect(&url).await {
+            Ok(conn) => {
+                conn.close().await.ok();
+                return;
+            }
+            Err(err) if tokio::time::Instant::now() < deadline => {
+                eprintln!("postgres not ready yet ({err}); retrying");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(err) => panic!("postgres never became ready: {err}"),
+        }
+    }
 }
 
 /// The creation time of a database this harness named (`<prefix><secs>_<uuid simple>`), and
