@@ -4,12 +4,15 @@
 use super::error::{ClaimError, DpopError};
 use super::htu::normalise_htu;
 use super::jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
-use super::key::{access_token_hash, canonical_coordinate, proof_key_thumbprint, thumbprint};
+use super::key::{
+    access_token_hash, canonical_coordinate, proof_algorithm, proof_key_thumbprint, thumbprint,
+};
 use super::nonce::Nonces;
 use base64::Engine as _;
 use jsonwebtoken::errors::ErrorKind;
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
+use jsonwebtoken::{DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
+use subtle::ConstantTimeEq as _;
 use time::{Duration, OffsetDateTime};
 use url::Url;
 
@@ -116,6 +119,9 @@ pub fn changes_state(method: &str) -> bool {
 /// of a genuine token can add to the wheel. A proof without a token goes through
 /// [`verify_proof_once`] instead.
 ///
+/// A proof is signed with `ES256` by a P-256 key, or with `EdDSA` by an Ed25519 key; the key it
+/// embeds decides which.
+///
 /// # Errors
 /// The first check that fails: shape, algorithm, key, signature, the claims' shape
 /// ([`DpopError::Malformed`]), method, URI, nonce, issue time, token binding, key binding, then
@@ -190,8 +196,9 @@ pub(crate) fn check_proof(
     let header = decode_header(proof).map_err(|_| DpopError::Malformed)?;
     let jwk = header.jwk.ok_or(DpopError::Malformed)?;
     let jkt = thumbprint(&jwk)?;
+    let algorithm = proof_algorithm(&jwk).ok_or(DpopError::Key)?;
     let key = DecodingKey::from_jwk(&jwk).map_err(|_| DpopError::Key)?;
-    let mut validation = Validation::new(Algorithm::ES256);
+    let mut validation = Validation::new(algorithm);
     validation.validate_exp = false;
     // A proof's audience is its `htu`; RFC 9449 gives `aud` no meaning, and the library's default
     // would refuse any proof carrying one.
@@ -227,15 +234,23 @@ pub(crate) fn check_proof(
     if now.unix_timestamp().abs_diff(claims.iat) > window {
         return Err(DpopError::Clock);
     }
+    // Constant time: neither comparison leaks a secret today (`ath` hashes a token the caller
+    // already holds), but a timing-dependent compare of a credential digest is what every
+    // audit flags, and it costs nothing here. A length mismatch may still return early.
     let ath_ok = match (check.access_token, claims.ath.as_deref()) {
-        (Some(token), Some(ath)) => access_token_hash(token) == ath,
+        (Some(token), Some(ath)) => {
+            bool::from(access_token_hash(token).as_bytes().ct_eq(ath.as_bytes()))
+        }
         (None, None) => true,
         _ => false,
     };
     if !ath_ok {
         return Err(DpopError::TokenBinding);
     }
-    if check.bound_jkt.is_some_and(|bound| bound != jkt) {
+    if check
+        .bound_jkt
+        .is_some_and(|bound| !bool::from(bound.as_bytes().ct_eq(jkt.as_bytes())))
+    {
         return Err(DpopError::KeyBinding);
     }
     Ok(VerifiedProof {
@@ -244,8 +259,9 @@ pub(crate) fn check_proof(
     })
 }
 
-/// Checks the header as sent, before any library parses it: `typ`, a pinned `alg`, and a public
-/// P-256 key. A parser that ignores unknown members would silently accept a private key (`d`).
+/// Checks the header as sent, before any library parses it: `typ`, an `alg` of `ES256` or
+/// `EdDSA`, and a public key of the type that `alg` names (P-256 or Ed25519). A parser that
+/// ignores unknown members would silently accept a private key (`d`).
 fn check_raw_header(proof: &str) -> Result<(), DpopError> {
     let mut segments = proof.split('.');
     let (Some(header), Some(_), Some(_), None) = (
@@ -266,21 +282,23 @@ fn check_raw_header(proof: &str) -> Result<(), DpopError> {
     if header["typ"] != "dpop+jwt" || header.get("crit").is_some() {
         return Err(DpopError::Malformed);
     }
-    if header["alg"] != "ES256" {
-        return Err(DpopError::Algorithm);
-    }
-    let jwk = header["jwk"].as_object().ok_or(DpopError::Malformed)?;
-    let coordinate = |name: &str| {
-        jwk.get(name)
-            .and_then(|v| v.as_str())
-            .is_some_and(canonical_coordinate)
+    let ec = match header["alg"].as_str() {
+        Some("ES256") => true,
+        Some("EdDSA") => false,
+        _ => return Err(DpopError::Algorithm),
     };
-    if jwk.contains_key("d")
-        || jwk.get("kty").and_then(|v| v.as_str()) != Some("EC")
-        || jwk.get("crv").and_then(|v| v.as_str()) != Some("P-256")
-        || !coordinate("x")
-        || !coordinate("y")
-    {
+    let jwk = header["jwk"].as_object().ok_or(DpopError::Malformed)?;
+    let member = |name: &str| jwk.get(name).and_then(|v| v.as_str());
+    let coordinate = |name: &str| member(name).is_some_and(canonical_coordinate);
+    let key_ok = if ec {
+        member("kty") == Some("EC")
+            && member("crv") == Some("P-256")
+            && coordinate("x")
+            && coordinate("y")
+    } else {
+        member("kty") == Some("OKP") && member("crv") == Some("Ed25519") && coordinate("x")
+    };
+    if jwk.contains_key("d") || !key_ok {
         return Err(DpopError::Key);
     }
     Ok(())
@@ -290,7 +308,7 @@ fn check_raw_header(proof: &str) -> Result<(), DpopError> {
 mod tests {
     use super::*;
     use crate::dpop::key::ProofKey;
-    use crate::dpop::test_keys::{Down, TestGuard, key_a, key_b};
+    use crate::dpop::test_keys::{Down, TestGuard, key_a, key_b, key_ed};
     use secrecy::SecretSlice;
 
     const ORIGIN: &str = "https://reader.example";
@@ -564,7 +582,7 @@ mod tests {
             edit(&mut h);
             format!("{}.{}.{}", b64.encode(h.to_string()), parts[1], parts[2])
         };
-        let cases: [(Edit<'_>, DpopError); 6] = [
+        let cases: [(Edit<'_>, DpopError); 9] = [
             // RFC 7515 §4.1.11: no extension is understood, so none may be critical.
             (
                 &|h| h["crit"] = serde_json::json!(["b64"]),
@@ -575,6 +593,17 @@ mod tests {
             (&|h| h["typ"] = "JWT".into(), DpopError::Malformed),
             (&|h| h["jwk"]["d"] = "c2VjcmV0".into(), DpopError::Key),
             (&|h| h["jwk"]["crv"] = "P-384".into(), DpopError::Key),
+            (&|h| h["alg"] = "ES384".into(), DpopError::Algorithm),
+            // The key decides the algorithm: an `EdDSA` header over a P-256 key is refused.
+            (&|h| h["alg"] = "EdDSA".into(), DpopError::Key),
+            (
+                &|h| {
+                    h["alg"] = "EdDSA".into();
+                    h["jwk"] =
+                        serde_json::json!({ "kty": "OKP", "crv": "P-256", "x": h["jwk"]["x"] });
+                },
+                DpopError::Key,
+            ),
         ];
         for (edit, expected) in cases {
             assert_eq!(run(&forge(edit), &check(None, None)), Err(expected));
@@ -582,6 +611,65 @@ mod tests {
         assert_eq!(
             run("not-a-proof", &check(None, None)),
             Err(DpopError::Malformed)
+        );
+    }
+
+    #[test]
+    fn an_ed25519_proof_verifies_and_binds_like_a_p256_one() {
+        let key = key_ed();
+        let jkt = key.thumbprint().expect("thumbprint");
+        assert_ne!(Some(&jkt), key_a().thumbprint().ok().as_ref());
+        let p = proof(&key, "GET", "https://reader.example/v1/me", Some("tok"));
+        let header: serde_json::Value = serde_json::from_slice(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(p.split('.').next().expect("header"))
+                .expect("b64"),
+        )
+        .expect("json");
+        assert_eq!(header["alg"], "EdDSA");
+        assert_eq!(header["jwk"]["kty"], "OKP");
+        let verified = run(&p, &check(Some("tok"), Some(&jkt))).expect("verifies");
+        assert_eq!(verified.jkt, jkt);
+        assert_eq!(
+            run(&p, &check(Some("other"), Some(&jkt))),
+            Err(DpopError::TokenBinding)
+        );
+        let other = key_a().thumbprint().expect("thumbprint");
+        assert_eq!(
+            run(&p, &check(Some("tok"), Some(&other))),
+            Err(DpopError::KeyBinding)
+        );
+    }
+
+    /// An Ed25519 proof whose header claims `ES256`, or whose key is a small-order point under
+    /// which anyone can forge a signature, is refused before its signature is checked.
+    #[test]
+    fn an_ed25519_proof_with_the_wrong_alg_or_a_weak_key_is_refused() {
+        let key = key_ed();
+        let p = proof(&key, "GET", "https://reader.example/v1/me", None);
+        let parts: Vec<&str> = p.split('.').collect();
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let header: serde_json::Value =
+            serde_json::from_slice(&b64.decode(parts[0]).expect("b64")).expect("json");
+        let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut h = header.clone();
+            edit(&mut h);
+            format!("{}.{}.{}", b64.encode(h.to_string()), parts[1], parts[2])
+        };
+        assert_eq!(
+            run(&forge(&|h| h["alg"] = "ES256".into()), &check(None, None)),
+            Err(DpopError::Key)
+        );
+        // The identity point: valid, canonical, and of small order.
+        let mut identity = [0_u8; 32];
+        identity[0] = 1;
+        let weak = b64.encode(identity);
+        assert_eq!(
+            run(
+                &forge(&|h| h["jwk"]["x"] = weak.clone().into()),
+                &check(None, None)
+            ),
+            Err(DpopError::Key)
         );
     }
 

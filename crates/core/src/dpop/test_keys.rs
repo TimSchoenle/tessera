@@ -1,4 +1,4 @@
-//! Throwaway P-256 keys for the tests (generated for this purpose; they protect nothing), and a
+//! Throwaway P-256 keys and an Ed25519 key for the tests (generated for this purpose; they protect nothing), and a
 //! shared replay guard in memory.
 
 use super::jti::ReplayGuard;
@@ -21,6 +21,16 @@ pub(crate) fn key_a() -> ProofKey {
 
 pub(crate) fn key_b() -> ProofKey {
     load(KEY_B)
+}
+
+/// An Ed25519 key from a fixed seed, wrapped in its RFC 8410 PKCS#8 prefix.
+pub(crate) fn key_ed() -> ProofKey {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend_from_slice(&[0x5a; 32]);
+    ProofKey::from_ed25519_pkcs8_der(&der).expect("test key loads")
 }
 
 /// A shared guard in memory, or one whose store is down.

@@ -167,7 +167,7 @@ pub struct NewToken<'a> {
     pub id: Uuid,
     /// The session it belongs to.
     pub session: Uuid,
-    /// Its digest ([`crate::opaque::hash_handle`]).
+    /// Its digest ([`crate::HandleHasher::digest`]).
     pub hash: &'a str,
     /// When it expires: the idle limit from now.
     pub expires_at: OffsetDateTime,

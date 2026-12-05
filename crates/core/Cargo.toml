@@ -30,6 +30,9 @@ serde = { workspace = true }
 # Checks a host's claim type against the reserved claim names.
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# Constant-time comparison of a proof's `ath` and key thumbprint. Already in the build through
+# `ed25519-dalek`, `hmac` and `p256`.
+subtle = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 # Normalises a proof's `htu` for comparison (RFC 9449 §4.3).

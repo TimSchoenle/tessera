@@ -11,7 +11,7 @@ pub use store::{
 };
 
 use crate::device::DeviceLabel;
-use crate::opaque::{generate_handle, hash_handle};
+use crate::opaque::{HandleHasher, generate_handle};
 use crate::policy::Policy;
 use crate::refresh::{Decision, Refusal, decide};
 use crate::subject::{Subject, valid_ref};
@@ -176,19 +176,33 @@ pub struct Sessions<H, S> {
     /// restart; each mint reads one snapshot.
     keys: SharedKeys,
     policy: Policy,
+    handles: HandleHasher,
     _marker: PhantomData<fn() -> S>,
 }
 
 impl<S: Store, H: Host<S>> Sessions<H, S> {
-    /// A session system signing with `keys` under `policy`.
+    /// A session system signing with `keys` under `policy`, storing refresh tokens as plain
+    /// SHA-256 digests ([`HandleHasher::default`]).
     pub fn new(host: H, store: S, keys: TokenKeys, policy: Policy) -> Self {
         Self {
             host,
             store,
             keys: SharedKeys::new(keys),
             policy,
+            handles: HandleHasher::default(),
             _marker: PhantomData,
         }
+    }
+
+    /// Stores refresh tokens under `handles` instead: keyed with a server-side secret, or
+    /// switching from one scheme to another (see [`HandleHasher`] for the steps).
+    ///
+    /// Every instance sharing the store must use the same `handles`, or one cannot find the
+    /// tokens another stored.
+    #[must_use]
+    pub fn with_handle_hasher(mut self, handles: HandleHasher) -> Self {
+        self.handles = handles;
+        self
     }
 
     /// The keys tokens are minted with now, for a gate that must verify against the same set.
@@ -287,7 +301,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .await
             .map_err(SessionError::Store)?;
         let refresh = generate_handle();
-        let hash = hash_handle(&refresh);
+        let hash = self.handles.digest(&refresh);
         let token = NewToken {
             id: Uuid::now_v7(),
             session,
@@ -335,8 +349,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         now: OffsetDateTime,
     ) -> Result<Minted, S, H> {
         let mut tx = self.store.begin().await.map_err(SessionError::Store)?;
-        let (subject, epoch, token, session) =
-            self.locked(&mut tx, &hash_handle(presented)).await?;
+        let (subject, epoch, token, session) = self.locked(&mut tx, presented).await?;
 
         let live = session.state.revoked_at.is_none();
         if live
@@ -401,17 +414,31 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         Ok(minted)
     }
 
-    /// Finds the token whose digest is `hash`, locks its subject, and reads the token and its
+    /// Finds the stored token `presented` digests to, under any scheme [`HandleHasher`] still
+    /// looks up, and the digest it was found by.
+    async fn find_presented(
+        &self,
+        tx: &mut S::Tx,
+        presented: &SecretString,
+    ) -> std::result::Result<Option<(String, TokenRow)>, S::Error> {
+        for hash in self.handles.candidates(presented) {
+            if let Some(row) = self.store.find_token(tx, &hash).await? {
+                return Ok(Some((hash, row)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Finds the token `presented` names, locks its subject, and reads the token and its
     /// session again under the lock: a concurrent rotation or revocation may have committed
     /// while this waited for it.
     async fn locked(
         &self,
         tx: &mut S::Tx,
-        hash: &str,
+        presented: &SecretString,
     ) -> Result<(H::Subject, i64, TokenRow, SessionRow), S, H> {
-        let found = self
-            .store
-            .find_token(tx, hash)
+        let (hash, found) = self
+            .find_presented(tx, presented)
             .await
             .map_err(SessionError::Store)?
             .ok_or(SessionError::NoSession)?;
@@ -423,7 +450,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .map_err(SessionError::Store)?;
         let token = self
             .store
-            .find_token(tx, hash)
+            .find_token(tx, &hash)
             .await
             .map_err(SessionError::Store)?
             .ok_or(SessionError::NoSession)?;
@@ -476,7 +503,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         now: OffsetDateTime,
     ) -> Result<SecretString, S, H> {
         let refresh = generate_handle();
-        let hash = hash_handle(&refresh);
+        let hash = self.handles.digest(&refresh);
         let successor = NewToken {
             id: Uuid::now_v7(),
             session,
@@ -507,11 +534,9 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     /// # Errors
     /// [`SessionError::Store`] on a storage failure.
     pub async fn logout(&self, presented: &SecretString, now: OffsetDateTime) -> Result<(), S, H> {
-        let hash = hash_handle(presented);
         let mut tx = self.store.begin().await.map_err(SessionError::Store)?;
-        let Some(token) = self
-            .store
-            .find_token(&mut tx, &hash)
+        let Some((_, token)) = self
+            .find_presented(&mut tx, presented)
             .await
             .map_err(SessionError::Store)?
         else {
