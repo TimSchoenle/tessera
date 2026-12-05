@@ -30,20 +30,8 @@ pub fn spawn_maintenance(
     history: time::Duration,
     cancel: CancellationToken,
 ) {
-    let history = history.max(policy.marker_window());
-    tessera_feed::spawn_periodic(
-        "tessera sessions",
-        tessera_feed::SESSION_PRUNE_EVERY,
-        cancel,
-        move |now| {
-            let store = store.clone();
-            async move {
-                let Some(before) = tessera_feed::cutoff(now, history) else {
-                    return Ok(0);
-                };
-                let (sessions, tokens) = store.prune(before).await;
-                Ok::<_, Infallible>(sessions + tokens)
-            }
-        },
-    );
+    tessera_feed::spawn_session_prune(policy, history, cancel, move |before| {
+        let store = store.clone();
+        async move { Ok::<_, Infallible>(store.prune(before).await) }
+    });
 }

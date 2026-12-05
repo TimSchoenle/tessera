@@ -495,16 +495,16 @@ pub(crate) mod tests {
         let result: Result<(), u16> = block_on(keeper.call_with_retry(
             || {
                 let token = keeper.refresher().current.borrow().clone();
-                let proof = block_on(state.sign(
-                    &signer,
-                    "GET",
-                    "https://r.example/v1/me",
-                    Some(&token),
-                    0,
-                ))
-                .expect("signs");
-                sent.borrow_mut().push(claims(&proof));
-                async { Err(401) }
+                let (state, signer, sent) = (&state, &signer, &sent);
+                // Signed inside the attempt: `futures-executor` refuses a nested `block_on`.
+                async move {
+                    let proof = state
+                        .sign(signer, "GET", "https://r.example/v1/me", Some(&token), 0)
+                        .await
+                        .expect("signs");
+                    sent.borrow_mut().push(claims(&proof));
+                    Err(401)
+                }
             },
             |status| {
                 if *status == 401 {

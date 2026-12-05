@@ -283,7 +283,7 @@ mod tests {
             let claims = Claims {
                 name: "reader".to_owned(),
             };
-            crate::test_executor::block_on(mint(
+            futures_executor::block_on(mint(
                 &self.keys,
                 &crate::MintRequest {
                     subject: "u-1",
@@ -333,7 +333,7 @@ mod tests {
         presented: &Presented<'_>,
         guard: &TestGuard,
     ) -> Result<Admitted<Claims>, AdmitError<Down>> {
-        crate::test_executor::block_on(world.gate(true).admit::<Claims, _>(presented, guard, now()))
+        futures_executor::block_on(world.gate(true).admit::<Claims, _>(presented, guard, now()))
     }
 
     /// Before the claim moved into the gate, each host had to remember to make it: a POST proof

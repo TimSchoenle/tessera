@@ -491,7 +491,7 @@ mod tests {
             ..check(None, None)
         };
         let once = |guard: &TestGuard| {
-            crate::test_executor::block_on(verify_proof_once(&p, &post, &config(), guard, now()))
+            futures_executor::block_on(verify_proof_once(&p, &post, &config(), guard, now()))
         };
         let guard = TestGuard::default();
         assert!(once(&guard).is_ok());

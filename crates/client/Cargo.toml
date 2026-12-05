@@ -17,11 +17,18 @@ description = "Client half of the tessera session system: single-flight token re
 base64 = { workspace = true }
 # `lock::Mutex`, the async mutex that makes a refresh single-flight. Already in this workspace.
 futures-util = { workspace = true }
+# Reads the `Date` header in all three RFC 9110 formats. No dependencies, no clock read, so it
+# builds for wasm32; already in this lockfile through `hyper`/`headers`.
+httpdate = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # `ath` and the key thumbprint are SHA-256. `0.11` is already in this lockfile (the app's own
 # update checker and `p256` use it), so this adds an edge, not a crate.
 sha2 = { workspace = true }
+
+[dev-dependencies]
+# `block_on` for the async tests. Already in this lockfile through `futures-util`'s siblings.
+futures-executor = { workspace = true }
 
 [lints]
 workspace = true
