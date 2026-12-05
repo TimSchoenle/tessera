@@ -24,6 +24,7 @@ pub use cache::{Event, Health, RevocationCache, Verdict};
 pub use device::{BrowserFamily, DeviceLabel, OsFamily};
 pub use gate::{AdmitError, Admitted, Gate, Presented, Rejection};
 pub use keys::{KeyError, MIN_KEY_BYTES, NonceKeys};
+pub use opaque::{HandleHasher, HandleScheme};
 pub use policy::Policy;
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
 pub use sessions::{

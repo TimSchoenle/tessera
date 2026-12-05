@@ -22,9 +22,9 @@ pub enum Challenge {
 #[must_use]
 pub fn challenge(challenge: Challenge) -> HeaderValue {
     HeaderValue::from_static(match challenge {
-        Challenge::Unauthorized => r#"DPoP algs="ES256""#,
-        Challenge::InvalidToken => r#"DPoP error="invalid_token", algs="ES256""#,
-        Challenge::InvalidProof => r#"DPoP error="invalid_dpop_proof", algs="ES256""#,
+        Challenge::Unauthorized => r#"DPoP algs="ES256 EdDSA""#,
+        Challenge::InvalidToken => r#"DPoP error="invalid_token", algs="ES256 EdDSA""#,
+        Challenge::InvalidProof => r#"DPoP error="invalid_dpop_proof", algs="ES256 EdDSA""#,
         Challenge::UseNonce => r#"DPoP error="use_dpop_nonce""#,
     })
 }

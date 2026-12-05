@@ -77,6 +77,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "json", "macros", "migrate"] }
+subtle = "2.6"
 testcontainers = "=0.27.3"
 testcontainers-modules = "=0.15.0"
 thiserror = "2"

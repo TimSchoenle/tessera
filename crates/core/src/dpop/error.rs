@@ -8,11 +8,12 @@ pub enum DpopError {
     /// parse.
     #[error("the DPoP proof is malformed")]
     Malformed,
-    /// The header names an algorithm other than ES256.
-    #[error("the DPoP proof uses an algorithm other than ES256")]
+    /// The header names an algorithm other than `ES256` or `EdDSA`.
+    #[error("the DPoP proof uses an algorithm other than ES256 or EdDSA")]
     Algorithm,
-    /// The embedded key is not a public, canonically encoded P-256 key.
-    #[error("the DPoP proof's key is not an acceptable public P-256 key")]
+    /// The embedded key is not a public, canonically encoded key of the type the header's `alg`
+    /// names: P-256 for `ES256`, Ed25519 (not of small order) for `EdDSA`.
+    #[error("the DPoP proof's key is not an acceptable public P-256 or Ed25519 key")]
     Key,
     /// The signature does not verify.
     #[error("the DPoP proof's signature does not verify")]

@@ -1,0 +1,7 @@
+start:0=none
+rekey:=0
+refresh:0=none
+rekey:=plain
+unkey:=
+refresh:1=none
+refresh:0=none

@@ -220,7 +220,7 @@ async fn no_credentials_or_a_bound_token_without_its_key_are_refused() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(challenge(&response), r#"DPoP algs="ES256""#);
+    assert_eq!(challenge(&response), r#"DPoP algs="ES256 EdDSA""#);
 
     let key = proof_key();
     let token = world

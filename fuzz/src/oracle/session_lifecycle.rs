@@ -16,7 +16,9 @@
 //! - a rotated token: recovered (every live token of the session replaced by one new one) only
 //!   within the grace window, while its successor is live and its session live and holding a
 //!   live token; else `ReuseDetected`, which ends the session;
-//! - a host that refuses the subject: `Refused`, and the session ends.
+//! - a host that refuses the subject: `Refused`, and the session ends;
+//! - a token stored under a digest scheme the system no longer looks up: `NoSession`, and
+//!   nothing changes (logout is a no-op).
 //!
 //! After every operation the store's count of live refresh tokens, and whether each session has
 //! ended, must match the model's, and a session never holds more than one live token. Every
@@ -33,12 +35,18 @@
 //! forge:=                        refresh with a token nobody issued
 //! refuse:=                       the host refuses every subject from now on
 //! wait:=<seconds>                time passes (0 to 200 days)
+//! rekey:=<plain|0|1>             restart on a new refresh-token digest scheme (plain SHA-256 or
+//!                                HMAC key 0 or 1), still looking up the one it replaces
+//! unkey:=                        restart without looking up the replaced scheme any more
 //! ```
 
 use std::collections::HashMap;
 
-use secrecy::{ExposeSecret as _, SecretString};
-use tessera_core::{EndReason, Policy, SessionError, Sessions, Store as _, Verified, verify};
+use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
+use tessera_core::{
+    EndReason, HandleHasher, HandleScheme, Policy, SessionError, Sessions, Store as _, Verified,
+    verify,
+};
 use tessera_memory::{MemoryStore, MemoryStoreError};
 use tessera_testkit::sessions::{Claims, Reader, TestHost};
 use time::{Duration, OffsetDateTime};
@@ -88,8 +96,53 @@ enum State {
     },
 }
 
+/// A refresh-token digest scheme: plain SHA-256, or HMAC under fixed key 0 or 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Digest {
+    Plain,
+    Key(u8),
+}
+
+impl Digest {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "plain" => Some(Self::Plain),
+            "0" => Some(Self::Key(0)),
+            "1" => Some(Self::Key(1)),
+            _ => None,
+        }
+    }
+
+    fn scheme(self) -> HandleScheme {
+        match self {
+            Self::Plain => HandleScheme::Sha256,
+            Self::Key(index) => HandleScheme::Hmac(SecretSlice::from(
+                format!("tessera-fuzz handle key {index}, 32 bytes long").into_bytes(),
+            )),
+        }
+    }
+}
+
+/// The system under test on a digest scheme, over `store`; refusing every subject if `refused`.
+fn system_on(
+    store: &MemoryStore,
+    current: Digest,
+    previous: Option<Digest>,
+    refused: bool,
+) -> System {
+    let hasher = HandleHasher::new(current.scheme(), previous.map(Digest::scheme))
+        .expect("distinct fixed schemes");
+    let system = tessera_testkit::sessions::sessions(store.clone()).with_handle_hasher(hasher);
+    if refused {
+        system.host().refuse();
+    }
+    system
+}
+
 struct Token {
     raw: SecretString,
+    /// The scheme it was stored under.
+    digest: Digest,
     session: usize,
     expires_at: OffsetDateTime,
     state: State,
@@ -111,6 +164,9 @@ struct Model {
     /// The epoch each subject's tokens must carry: first seen, then one more per `endall`.
     epochs: HashMap<usize, i64>,
     refused: bool,
+    /// The scheme new tokens are stored under, and the replaced one still looked up.
+    current: Digest,
+    previous: Option<Digest>,
 }
 
 impl Model {
@@ -130,8 +186,17 @@ impl Model {
         }
     }
 
+    /// Whether token `index` is stored under a scheme the system still looks up.
+    fn findable(&self, index: usize) -> bool {
+        let digest = self.tokens[index].digest;
+        digest == self.current || Some(digest) == self.previous
+    }
+
     /// What `refresh` must do with token `index`, presented with `proof`.
     fn predict(&self, index: usize, proof: Option<&str>, now: OffsetDateTime) -> Outcome {
+        if !self.findable(index) {
+            return Outcome::NoSession;
+        }
         let token = &self.tokens[index];
         let session = &self.sessions[token.session];
         if !session.ended && session.jkt.is_some() && session.jkt.as_deref() != proof {
@@ -202,13 +267,15 @@ fn subject(index: usize) -> Reader {
 )]
 pub fn check(data: &str) {
     let store = MemoryStore::new();
-    let system: System = tessera_testkit::sessions::sessions(store);
+    let mut system: System = tessera_testkit::sessions::sessions(store.clone());
     let mut model = Model {
         policy: *system.policy(),
         sessions: Vec::new(),
         tokens: Vec::new(),
         epochs: HashMap::new(),
         refused: false,
+        current: Digest::Plain,
+        previous: None,
     };
     let mut now = t0();
 
@@ -244,6 +311,7 @@ pub fn check(data: &str) {
                     assert_eq!(minted.jkt, jkt, "step {step}: start's binding");
                     model.tokens.push(Token {
                         raw: minted.refresh,
+                        digest: model.current,
                         session,
                         expires_at: now + model.policy.idle,
                         state: State::Live,
@@ -283,6 +351,7 @@ pub fn check(data: &str) {
                             model.sessions[session].last_refreshed_at = now;
                             model.tokens.push(Token {
                                 raw: minted.refresh,
+                                digest: model.current,
                                 session,
                                 expires_at: now + model.policy.idle,
                                 state: State::Live,
@@ -304,7 +373,9 @@ pub fn check(data: &str) {
                         .logout(&raw, now)
                         .await
                         .unwrap_or_else(|e| panic!("step {step}: logout failed: {e:?}"));
-                    model.end(model.tokens[index].session, now);
+                    if model.findable(index) {
+                        model.end(model.tokens[index].session, now);
+                    }
                 }
                 "endall" => {
                     let who = pick(4);
@@ -348,6 +419,21 @@ pub fn check(data: &str) {
                     model.refused = true;
                 }
                 "wait" => now += Duration::seconds(int(&d.value).clamp(0, 200 * 86_400)),
+                "rekey" => {
+                    let Some(next) = Digest::parse(&d.value) else {
+                        continue;
+                    };
+                    if next == model.current {
+                        continue;
+                    }
+                    model.previous = Some(model.current);
+                    model.current = next;
+                    system = system_on(&store, model.current, model.previous, model.refused);
+                }
+                "unkey" => {
+                    model.previous = None;
+                    system = system_on(&store, model.current, None, model.refused);
+                }
                 _ => continue,
             }
             invariants(&system, &model, step);

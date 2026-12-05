@@ -10,8 +10,9 @@
 //! would never produce still carries a valid signature) and computes, from the RFC and the
 //! crate's documented check order, which refusal it must get, or that it must verify:
 //!
-//! 1. shape, `typ` and no `crit` (`Malformed`), then `alg` (`Algorithm`), then the embedded key
-//!    as sent (`Key`);
+//! 1. shape, `typ` and no `crit` (`Malformed`), then `alg`: `ES256` or `EdDSA` (`Algorithm`),
+//!    then the embedded key as sent, of the type `alg` names (`Key`): P-256 for `ES256`, Ed25519
+//!    for `EdDSA`;
 //! 2. the signature, under the embedded key (`Signature`), then well-typed claims (`Malformed`);
 //! 3. `htm` (`Method`), `htu` against the configured origin (`Target`), the nonce (`UseNonce`),
 //!    `iat` within the window (`Clock`), `ath` (`TokenBinding`), the bound key (`KeyBinding`);
@@ -27,13 +28,13 @@
 //! # Input
 //!
 //! ```text
-//! k:=<0|1>            the key that signs (default 0)
-//! j:=<0|1>            the key whose public JWK the header embeds (default: the signer)
+//! k:=<0|1|2>          the key that signs (default 0); 0 and 1 are P-256, 2 is Ed25519
+//! j:=<0|1|2>          the key whose public JWK the header embeds (default: the signer)
 //! m:=<method>         the request method (default GET)
 //! p:=<path>           the request path (default /v1/me)
 //! o:=<origin>         the configured origin (default https://reader.example)
 //! t:=<token>          the access token presented with the proof (default: none)
-//! b:=<0|1|text>       the thumbprint the token is bound to: a key's, or literal text
+//! b:=<0|1|2|text>     the thumbprint the token is bound to: a key's, or literal text
 //! s:=<seconds>        the server clock, relative to the proof's `iat` (default 0)
 //! n:=<fresh|prev|stale|next|foreign|none|text>   the nonce the proof carries (default fresh)
 //! h:<member>=<json>   set a header member; H:<member>= removes it
@@ -43,7 +44,8 @@
 //! r:=<proof>          present this text as the proof instead
 //! ```
 //!
-//! A `<json>` that is not JSON is taken as a string.
+//! A `<json>` that is not JSON is taken as a string. The header's `alg` defaults to the embedded
+//! key's algorithm; the proof is always signed with the signer's.
 
 use secrecy::SecretSlice;
 use serde_json::{Map, Value, json};
@@ -111,15 +113,15 @@ impl Request {
         for d in directives(data) {
             let value = d.value;
             match d.kind {
-                "k" => request.signer = usize::from(int(&value) == 1),
-                "j" => request.embedded = usize::from(int(&value) == 1),
+                "k" => request.signer = key_index(&value),
+                "j" => request.embedded = key_index(&value),
                 "m" => request.method = value,
                 "p" => request.path = value,
                 "o" => request.origin = value,
                 "t" => request.token = Some(value),
                 "b" => {
                     request.bound = Some(match value.as_str() {
-                        "0" | "1" => proof_key(usize::from(value == "1")).jkt.clone(),
+                        "0" | "1" | "2" => proof_key(key_index(&value)).jkt.clone(),
                         _ => value,
                     });
                 }
@@ -137,12 +139,24 @@ impl Request {
     }
 }
 
+/// Key 1 or 2 by number; anything else is key 0.
+fn key_index(value: &str) -> usize {
+    match int(value) {
+        1 => 1,
+        2 => 2,
+        _ => 0,
+    }
+}
+
 /// Which refusals the model allows: exactly one, or that one and the library's own.
 #[derive(Debug)]
 struct Expected {
     outcome: Result<(), DpopError>,
     /// The library may refuse with `Malformed` or `Signature` instead.
     lenient: bool,
+    /// The crate may also refuse the key (`Key`): an Ed25519 point the model cannot judge, which
+    /// may be of small order.
+    key_too: bool,
 }
 
 /// Runs one input. Panics on a finding.
@@ -189,7 +203,7 @@ pub fn check(data: &str) {
     };
     let mut header = Map::new();
     header.insert("typ".into(), json!("dpop+jwt"));
-    header.insert("alg".into(), json!("ES256"));
+    header.insert("alg".into(), json!(alg_name(embedded.algorithm)));
     let mut jwk = embedded
         .jwk
         .as_object()
@@ -238,7 +252,7 @@ pub fn check(data: &str) {
             &serde_json::to_vec(&header).expect("serialises"),
             &serde_json::to_vec(&claims).expect("serialises"),
             &proof_key(request.signer).encoding,
-            jsonwebtoken::Algorithm::ES256,
+            proof_key(request.signer).algorithm,
         );
         match request.corrupt.as_deref() {
             Some("sig") => {
@@ -315,6 +329,7 @@ pub fn check(data: &str) {
             actual == model
                 || (expected.lenient
                     && matches!(actual, DpopError::Malformed | DpopError::Signature))
+                || (expected.key_too && *actual == DpopError::Key)
         }
         (Err(actual), Ok(())) => {
             expected.lenient && matches!(actual, DpopError::Malformed | DpopError::Signature)
@@ -327,6 +342,13 @@ pub fn check(data: &str) {
          method {:?}, path {:?}, origin {:?}, token {:?}, bound {:?}, now {now}",
         request.method, request.path, request.origin, request.token, request.bound
     );
+}
+
+fn alg_name(algorithm: jsonwebtoken::Algorithm) -> &'static str {
+    match algorithm {
+        jsonwebtoken::Algorithm::EdDSA => "EdDSA",
+        _ => "ES256",
+    }
 }
 
 fn ath(token: &str) -> String {
@@ -394,6 +416,7 @@ fn model(
     let refuse = |error, lenient| Expected {
         outcome: Err(error),
         lenient,
+        key_too: false,
     };
 
     if request.corrupt.as_deref() == Some("dot") {
@@ -403,33 +426,52 @@ fn model(
     if header.get("typ") != Some(&json!("dpop+jwt")) || header.contains_key("crit") {
         return refuse(DpopError::Malformed, false);
     }
-    if header.get("alg") != Some(&json!("ES256")) {
-        return refuse(DpopError::Algorithm, false);
-    }
+    // The key decides the algorithm; `alg` must name the one it decides.
+    let ec = match header.get("alg").and_then(Value::as_str) {
+        Some("ES256") => true,
+        Some("EdDSA") => false,
+        _ => return refuse(DpopError::Algorithm, false),
+    };
     let Some(jwk) = header.get("jwk").and_then(Value::as_object) else {
         return refuse(DpopError::Malformed, false);
     };
-    if jwk.contains_key("d")
-        || jwk.get("kty") != Some(&json!("EC"))
-        || jwk.get("crv") != Some(&json!("P-256"))
-        || !canonical_coordinate(jwk.get("x"))
-        || !canonical_coordinate(jwk.get("y"))
-    {
+    let key_ok = if ec {
+        jwk.get("kty") == Some(&json!("EC"))
+            && jwk.get("crv") == Some(&json!("P-256"))
+            && canonical_coordinate(jwk.get("x"))
+            && canonical_coordinate(jwk.get("y"))
+    } else {
+        jwk.get("kty") == Some(&json!("OKP"))
+            && jwk.get("crv") == Some(&json!("Ed25519"))
+            && canonical_coordinate(jwk.get("x"))
+    };
+    if jwk.contains_key("d") || !key_ok {
         return refuse(DpopError::Key, false);
     }
-    let lenient = lenient
-        || jwk
-            .keys()
-            .any(|k| !matches!(k.as_str(), "kty" | "crv" | "x" | "y"));
+    let known: &[&str] = if ec {
+        &["kty", "crv", "x", "y"]
+    } else {
+        &["kty", "crv", "x"]
+    };
+    let lenient = lenient || jwk.keys().any(|k| !known.contains(&k.as_str()));
     let embedded = proof_key(request.embedded);
     let signer = proof_key(request.signer);
-    let same_point = jwk.get("x") == signer.jwk.get("x") && jwk.get("y") == signer.jwk.get("y");
+    let same_point = signer.algorithm
+        == if ec {
+            jsonwebtoken::Algorithm::ES256
+        } else {
+            jsonwebtoken::Algorithm::EdDSA
+        }
+        && jwk.get("x") == signer.jwk.get("x")
+        && (!ec || jwk.get("y") == signer.jwk.get("y"));
     if !same_point {
         // Another key's point, or 32 bytes that may not be a point at all: the crate may refuse
         // the key when it builds it, or the signature when it checks it. Either is a refusal.
+        // An Ed25519 point may also be of small order, which the crate refuses as `Key`.
         return Expected {
             outcome: Err(DpopError::Signature),
             lenient: true,
+            key_too: !ec,
         };
     }
     if request.corrupt.as_deref() == Some("sig") {
@@ -494,6 +536,7 @@ fn model(
     Expected {
         outcome: Ok(()),
         lenient,
+        key_too: false,
     }
 }
 

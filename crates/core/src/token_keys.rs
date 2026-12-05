@@ -416,16 +416,31 @@ fn signing_key_from_seed(seed: &[u8; 32]) -> SecretSlice<u8> {
 
 /// Checks that `x` is a valid, non-weak Ed25519 public key.
 fn ed25519_point(x: &str) -> Result<(), TokenKeyError> {
-    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(x)
-        .map_err(|_| TokenKeyError::PublicKey)?;
-    let bytes = <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| TokenKeyError::PublicKey)?;
-    let key =
-        ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(|_| TokenKeyError::PublicKey)?;
-    if key.is_weak() {
-        return Err(TokenKeyError::PublicKey);
+    if strong_ed25519_point(x) {
+        Ok(())
+    } else {
+        Err(TokenKeyError::PublicKey)
     }
-    Ok(())
+}
+
+/// Whether `x` (unpadded base64url) is the canonical encoding of a valid Ed25519 point that is
+/// not of small order: under a small-order key, anyone can forge a signature that verifies.
+///
+/// Canonical because decoding accepts some encodings of a point that are not the one it
+/// compresses to (a `y` at or above the field modulus, or a set sign bit where `x` is zero),
+/// and a key is named by its thumbprint over the bytes as written: two spellings of one point
+/// would be two names.
+pub(crate) fn strong_ed25519_point(x: &str) -> bool {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(x)
+        .ok()
+        .and_then(|raw| <[u8; 32]>::try_from(raw.as_slice()).ok())
+        .and_then(|bytes| {
+            ed25519_dalek::VerifyingKey::from_bytes(&bytes)
+                .ok()
+                .filter(|key| key.to_edwards().compress().to_bytes() == bytes)
+        })
+        .is_some_and(|key| !key.is_weak())
 }
 
 #[cfg(test)]
