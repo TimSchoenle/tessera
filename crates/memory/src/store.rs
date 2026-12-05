@@ -1,6 +1,7 @@
 //! [`Store`] in memory.
 
-use crate::state::State;
+use crate::state::{Rows, State};
+use crate::work::Work;
 use std::collections::HashMap;
 use std::future::{Future, ready};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -36,10 +37,10 @@ pub enum MemoryStoreError {
 /// **One transaction at a time.** [`Store::begin`] takes the store's transaction lock and the
 /// transaction holds it until it is committed or dropped, so transactions run serially: the
 /// subject lock every mint takes, and the host-rows-then-subject order, hold trivially. A
-/// transaction works on a copy of the committed data, so dropping it without committing leaves
-/// nothing behind. The copy is the whole store: fine for the session counts of one process, not
-/// for millions of rows. Reads by the change source never wait for a transaction: they see the
-/// committed data, which only a commit replaces.
+/// transaction records its changes beside the committed data, which it shares rather than
+/// copies, so dropping it without committing leaves nothing behind and its cost follows the rows
+/// it touches, not the size of the store. Reads by the change source never wait for a
+/// transaction: they see the committed data, which only a commit changes.
 ///
 /// Never begin a second transaction while holding one on the same task: it waits for the first
 /// forever. [`Self::bump_epoch`] and [`Self::forget_subject`] therefore take the caller's
@@ -47,7 +48,9 @@ pub enum MemoryStoreError {
 #[derive(Clone)]
 pub struct MemoryStore {
     transactions: Arc<Mutex<()>>,
-    committed: Arc<RwLock<State>>,
+    /// Shared with the transaction in progress, which drops its share before its commit
+    /// changes the data in place.
+    committed: Arc<RwLock<Arc<State>>>,
     claims: Arc<std::sync::Mutex<Claims>>,
     hints: broadcast::Sender<Message>,
 }
@@ -64,11 +67,13 @@ impl std::fmt::Debug for MemoryStore {
     }
 }
 
-/// A transaction: the store's lock, a working copy, and the hints to send once it commits.
+/// A transaction: its view of the store, the hints to send once it commits, and the store's lock.
 pub struct MemoryTx {
-    turn: OwnedMutexGuard<()>,
-    pub(crate) work: State,
+    // Before `turn`: fields drop in order, and the next transaction should find the committed
+    // data unshared.
+    pub(crate) work: Work,
     hints: Vec<Event>,
+    turn: OwnedMutexGuard<()>,
 }
 
 impl MemoryTx {
@@ -83,7 +88,7 @@ impl MemoryStore {
     pub fn new() -> Self {
         Self {
             transactions: Arc::new(Mutex::new(())),
-            committed: Arc::new(RwLock::new(State::default())),
+            committed: Arc::new(RwLock::new(Arc::default())),
             claims: Arc::default(),
             hints: broadcast::channel(HINT_BACKLOG).0,
         }
@@ -120,7 +125,7 @@ impl MemoryStore {
             .committed
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let pruned = state.prune(before);
+        let pruned = Arc::make_mut(&mut state).prune(before);
         drop(state);
         drop(turn);
         pruned
@@ -147,8 +152,8 @@ impl MemoryStore {
         let _receivers = self.hints.send(message);
     }
 
-    /// Runs `f` on the committed data. A panic while it was held left plain data behind,
-    /// nothing half-written that matters: commits replace the whole value at once.
+    /// Runs `f` on the committed data. A panic while it was held left plain data behind:
+    /// nothing in a commit or a prune panics short of an allocation failure, which aborts.
     pub(crate) fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
         f(&self
             .committed
@@ -167,20 +172,29 @@ impl Store for MemoryStore {
 
     async fn begin(&self) -> Result<MemoryTx, MemoryStoreError> {
         let turn = Arc::clone(&self.transactions).lock_owned().await;
-        let work = self.read(State::clone);
+        let base = Arc::clone(
+            &self
+                .committed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         Ok(MemoryTx {
-            turn,
-            work,
+            work: Work::new(base),
             hints: Vec::new(),
+            turn,
         })
     }
 
     fn commit(&self, tx: MemoryTx) -> impl Future<Output = Result<(), MemoryStoreError>> + Send {
-        let MemoryTx { turn, work, hints } = tx;
-        *self
+        let MemoryTx { work, hints, turn } = tx;
+        let delta = work.into_delta();
+        let mut committed = self
             .committed
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = work;
+            .unwrap_or_else(PoisonError::into_inner);
+        // Unshared now that `work` let go, so this changes the data in place rather than copying.
+        Arc::make_mut(&mut committed).apply(delta);
+        drop(committed);
         drop(turn);
         // After the write and the unlock, as Postgres delivers NOTIFY after commit: a follower
         // that confirms a hint must find the change.
@@ -289,8 +303,7 @@ impl Store for MemoryStore {
     ) -> impl Future<Output = Result<Vec<Uuid>, MemoryStoreError>> + Send {
         let live: Vec<Uuid> = tx
             .work
-            .sessions
-            .iter()
+            .sessions()
             .filter(|(_, s)| s.subject == subject && s.revoked_at.is_none())
             .map(|(id, _)| *id)
             .collect();

@@ -9,6 +9,7 @@ mod replay;
 mod source;
 mod state;
 mod store;
+mod work;
 
 pub use replay::MemoryReplayGuard;
 pub use source::{MemoryChangeSource, MemorySubscription};
