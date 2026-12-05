@@ -4,7 +4,8 @@
 /// `invalid_dpop_proof`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DpopError {
-    /// Missing, repeated, or not a compact JWS with the expected header.
+    /// Missing, repeated, not a compact JWS with the expected header, or signed claims that do not
+    /// parse.
     #[error("the DPoP proof is malformed")]
     Malformed,
     /// The header names an algorithm other than ES256.

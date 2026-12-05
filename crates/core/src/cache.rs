@@ -105,13 +105,16 @@ impl Snapshot {
                 self.raise(subject, TOMBSTONE, at.saturating_add(window));
             }
             Event::SessionEnded { session, at } => {
-                self.ended.insert(
-                    session,
-                    Marker {
+                // Kept by maximum like a floor: a duplicate end delivered late (a reload's exact
+                // time after a hint's rounded one) must not shorten the marker.
+                let evict_at = at.saturating_add(window);
+                self.ended
+                    .entry(session)
+                    .and_modify(|marker| marker.evict_at = marker.evict_at.max(evict_at))
+                    .or_insert(Marker {
                         value: (),
-                        evict_at: at.saturating_add(window),
-                    },
-                );
+                        evict_at,
+                    });
             }
         }
     }
@@ -336,6 +339,23 @@ mod tests {
         cache.apply(&Event::SessionEnded { session, at: t0() }, t0());
         assert_eq!(cache.verdict("u", session, 9, t0()), Verdict::SessionEnded);
         assert_eq!(cache.verdict("u", Uuid::nil(), 9, t0()), Verdict::Current);
+    }
+
+    /// Found by the `revocation_cache` fuzz oracle: a late duplicate of a session's end, with an
+    /// earlier time, replaced the marker and shortened it.
+    #[test]
+    fn a_late_duplicate_end_does_not_shorten_the_marker() {
+        let session = Uuid::now_v7();
+        let cache = loaded(Vec::new());
+        let later = t0() + Duration::minutes(10);
+        cache.apply(&Event::SessionEnded { session, at: later }, t0());
+        cache.apply(&Event::SessionEnded { session, at: t0() }, t0());
+        let window = policy(100).marker_window();
+        let after_first_window = t0() + window + Duration::seconds(1);
+        assert_eq!(
+            cache.verdict("u", session, 1, after_first_window),
+            Verdict::SessionEnded
+        );
     }
 
     /// Notifications can arrive twice or out of order; a floor must never move down.

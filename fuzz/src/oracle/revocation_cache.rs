@@ -5,8 +5,8 @@
 //!
 //! # Oracle
 //!
-//! The input writes a true history of changes (epochs only ever rise, a session ends once, and a
-//! deleted subject changes no more), then delivers any of them, in any order, any number of times. Asked about a
+//! The input writes a true history of changes (epochs only ever rise, and a deleted subject
+//! changes no more; a session may be reported ended more than once, at different times), then delivers any of them, in any order, any number of times. Asked about a
 //! token, a healthy cache must answer:
 //!
 //! - `SessionEnded` iff an end of that session was delivered and its marker window has not passed;
@@ -24,7 +24,7 @@
 //! cap:=<n>              the policy's marker cap (before anything else; default 1000)
 //! e:<subject>=          the subject's epoch rises, now
 //! g:<subject>=          the subject is deleted, now
-//! x:<session>=          the session ends, now (once); the session is a number
+//! x:<session>=          the session ends (or is reported ended again), now; a number
 //! d:=<n>                deliver change n of the history (mod its length)
 //! l:=                   a full reload: every change so far
 //! D:=                   the feed is lost
@@ -75,7 +75,6 @@ pub fn check(data: &str) {
     let mut history: Vec<Event> = Vec::new();
     let mut epochs: HashMap<String, i64> = HashMap::new();
     let mut gone: HashSet<String> = HashSet::new();
-    let mut ended: HashSet<Uuid> = HashSet::new();
     let mut delivered: Vec<Event> = Vec::new();
     let mut keys: HashSet<String> = HashSet::new();
     let mut healthy = false;
@@ -104,7 +103,7 @@ pub fn check(data: &str) {
                 gone.insert(subject.clone());
                 history.push(Event::SubjectGone { subject, at: now });
             }
-            "x" if ended.insert(session(directive.key)) => history.push(Event::SessionEnded {
+            "x" => history.push(Event::SessionEnded {
                 session: session(directive.key),
                 at: now,
             }),

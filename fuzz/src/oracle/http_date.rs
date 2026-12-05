@@ -5,9 +5,8 @@
 //!
 //! An independent reading of RFC 9110 §5.6.7 IMF-fixdate: after trimming, everything up to the
 //! first `", "` is the day name, and the rest must be exactly `DD Mon YYYY HH:MM:SS GMT`, with a
-//! real calendar date, hours below 24, minutes below 60 and seconds up to 60 (a leap second,
-//! which counts as the next minute's first). The day name is not checked against the date, as
-//! the parser documents. The parser must return exactly what this model computes through the
+//! real calendar date whose day name is the one given, hours below 24, minutes below 60 and
+//! seconds up to 60 (a leap second, which counts as the next minute's first). The parser must return exactly what this model computes through the
 //! `time` crate, `None` included.
 //!
 //! # Input
@@ -54,7 +53,7 @@ fn round_trip(timestamp: i64) {
 }
 
 fn model(data: &str) -> Option<i64> {
-    let (_day_name, rest) = data.trim().split_once(", ")?;
+    let (day_name, rest) = data.trim().split_once(", ")?;
     let bytes = rest.as_bytes();
     // `DD Mon YYYY HH:MM:SS GMT`
     if bytes.len() != 24
@@ -86,6 +85,10 @@ fn model(data: &str) -> Option<i64> {
     let month = Month::try_from(u8::try_from(month + 1).ok()?).ok()?;
     let calendar_day =
         Date::from_calendar_date(i32::try_from(year).ok()?, month, u8::try_from(day).ok()?).ok()?;
+    let weekday = calendar_day.weekday().to_string();
+    if weekday.get(..3) != Some(day_name) {
+        return None;
+    }
     let midnight = calendar_day.midnight().assume_utc().unix_timestamp();
     Some(midnight + hour * 3_600 + minute * 60 + second)
 }
