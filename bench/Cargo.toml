@@ -33,9 +33,9 @@ uuid = { version = "1", features = ["v4", "v7"] }
 
 [dev-dependencies]
 tessera-tower = { path = "../crates/tower" }
-http = "1"
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
-gungraun = "0.20"
+http = "=1.6.0"
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+gungraun = "=0.20.1"
 
 [[bench]]
 name = "wall"
