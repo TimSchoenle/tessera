@@ -2,7 +2,7 @@
 
 use futures_util::lock::Mutex;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 /// What one attempt to obtain a fresh access token came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

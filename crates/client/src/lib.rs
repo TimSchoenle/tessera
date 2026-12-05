@@ -19,14 +19,14 @@ mod tabs;
 pub use backoff::Backoff;
 pub use http_date::parse_http_date;
 pub use keeper::{
-    needs_refresh, Classified, Freshness, Generation, Keeper, Mode, RefreshOutcome, Refresher,
+    Classified, Freshness, Generation, Keeper, Mode, RefreshOutcome, Refresher, needs_refresh,
 };
 pub use pending::Pending;
 pub use proof::{
-    access_token_hash, is_bound_token_type, KeyError, ProofSigner, ProofState, PublicJwk,
+    KeyError, ProofSigner, ProofState, PublicJwk, access_token_hash, is_bound_token_type,
 };
 pub use tabs::{
-    Claim, Election, TabMessage, CHANNEL, CLAIM_WINDOW_MS, ELECTION_MS, FOLLOWER_WAIT_MS,
+    CHANNEL, CLAIM_WINDOW_MS, Claim, ELECTION_MS, Election, FOLLOWER_WAIT_MS, TabMessage,
 };
 
 #[cfg(test)]

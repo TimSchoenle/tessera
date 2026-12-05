@@ -1,9 +1,11 @@
 [package]
 name = "tessera-redis"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "A tessera change source whose hints travel by Redis pub/sub, confirmed against the session store they describe, and a shared DPoP replay guard."
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false
@@ -25,13 +27,13 @@ time = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-tessera-sqlite = { path = "../sqlite" }
+tessera-sqlite = { workspace = true }
 tessera-testkit = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true }
-testcontainers-modules = { version = "=0.15.0", features = ["redis"] }
-testcontainers = { version = "=0.27.3" }
+testcontainers-modules = { workspace = true, features = ["redis"] }
+testcontainers = { workspace = true }
 
 [lints]
 workspace = true

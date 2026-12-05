@@ -16,16 +16,16 @@
 
 use crate::{KeyError, ProofSigner, PublicJwk};
 use sha2::{Digest as _, Sha256};
-use std::future::{ready, Future};
-use windows::core::{HSTRING, PCWSTR};
+use std::future::{Future, ready};
 use windows::Win32::Security::Cryptography::{
-    NCryptCreatePersistedKey, NCryptDeleteKey, NCryptExportKey, NCryptFinalizeKey,
-    NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty, NCryptSignHash,
     BCRYPT_ECCKEY_BLOB, BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, CERT_KEY_SPEC,
     MS_KEY_STORAGE_PROVIDER, MS_PLATFORM_CRYPTO_PROVIDER, NCRYPT_ECDSA_P256_ALGORITHM,
     NCRYPT_EXPORT_POLICY_PROPERTY, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE,
-    NCRYPT_PROV_HANDLE, NCRYPT_SILENT_FLAG,
+    NCRYPT_PROV_HANDLE, NCRYPT_SILENT_FLAG, NCryptCreatePersistedKey, NCryptDeleteKey,
+    NCryptExportKey, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider,
+    NCryptSetProperty, NCryptSignHash,
 };
+use windows::core::{HSTRING, PCWSTR};
 
 /// `NTE_BAD_KEYSET`: no key of that name in the provider.
 const NO_SUCH_KEY: i32 = 0x8009_0016_u32.cast_signed();
@@ -65,7 +65,7 @@ impl Provider {
 impl Drop for Provider {
     fn drop(&mut self) {
         // SAFETY: the handle came from `NCryptOpenStorageProvider` and is freed once, here.
-        let _freed = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0 .0)) };
+        let _freed = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0.0)) };
     }
 }
 
@@ -76,7 +76,7 @@ impl Drop for Key {
     fn drop(&mut self) {
         // SAFETY: the handle came from `NCryptCreatePersistedKey` or `NCryptOpenKey` and is
         // freed once, here.
-        let _freed = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0 .0)) };
+        let _freed = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0.0)) };
     }
 }
 
@@ -140,7 +140,7 @@ impl CngKey {
         // SAFETY: `key` is an unfinalized key handle; the property value is a 4-byte buffer.
         unsafe {
             NCryptSetProperty(
-                NCRYPT_HANDLE(key.0 .0),
+                NCRYPT_HANDLE(key.0.0),
                 NCRYPT_EXPORT_POLICY_PROPERTY,
                 &policy,
                 NCRYPT_FLAGS(0),

@@ -1,9 +1,11 @@
 [package]
 name = "tessera-testkit"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "The behaviour every tessera storage backend must show, as test cases a backend runs against itself: session flows, the DPoP replay guard and the change source."
 # A dev-dependency of the backends, never of an application. May depend on no host crate.
 publish = false

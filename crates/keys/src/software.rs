@@ -104,8 +104,8 @@ impl ProofSigner for SoftwareKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p256::ecdsa::signature::Verifier as _;
     use p256::ecdsa::VerifyingKey;
+    use p256::ecdsa::signature::Verifier as _;
     use std::pin::pin;
     use std::task::{Context, Poll, Waker};
     use tessera_client::ProofState;

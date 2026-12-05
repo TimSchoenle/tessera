@@ -1,9 +1,11 @@
 [package]
 name = "tessera-tower"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Framework-neutral HTTP glue for the tessera session system: a tower layer that authenticates a request once, the credential headers, and the WWW-Authenticate challenges."
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false

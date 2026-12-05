@@ -1,9 +1,11 @@
 [package]
 name = "tessera-core"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Session tokens without I/O: pluggable token signing, access-token mint and verify, the revocation cache, and the refresh-rotation decisions."
 # Not published yet. Free of host-application names so it can move to its own repository; it may
 # depend on no host crate, which the host's `tessera-boundary` repo lint enforces.

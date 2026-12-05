@@ -124,11 +124,13 @@ async fn a_second_key_stored_concurrently_adopts_the_first() {
     WebKey::delete().await.expect("starts empty");
     let first = WebKey::generate().await.expect("generates");
     let second = WebKey::generate().await.expect("generates");
-    assert!(first
-        .store_unless_present()
-        .await
-        .expect("stores")
-        .is_none());
+    assert!(
+        first
+            .store_unless_present()
+            .await
+            .expect("stores")
+            .is_none()
+    );
     let adopted = second
         .store_unless_present()
         .await

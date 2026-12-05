@@ -18,12 +18,12 @@ mod web;
 mod windows;
 
 #[cfg(feature = "software")]
-pub use native::{first_available, Attempt, NativeKey, StoredRef};
+pub use native::{Attempt, NativeKey, StoredRef, first_available};
 #[cfg(feature = "software")]
 pub use software::SoftwareKey;
 pub use tessera_client::{KeyError, ProofSigner, PublicJwk};
 #[cfg(feature = "web")]
-pub use web::{WebKey, DATABASE};
+pub use web::{DATABASE, WebKey};
 #[cfg(all(windows, feature = "windows-cng"))]
 pub use windows::{CngKey, CngProvider};
 

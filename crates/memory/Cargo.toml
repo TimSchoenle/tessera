@@ -1,9 +1,11 @@
 [package]
 name = "tessera-memory"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "In-memory storage for the tessera session system, for single-process applications: a Store, a DPoP replay guard and an in-process change source."
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false

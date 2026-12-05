@@ -2,9 +2,12 @@
 # Part of the `tessera` session family, like `tessera-client`: free of Dioxus and of anything
 # named after the product, so it can be lifted into another app by copying the directory.
 name = "tessera-keys"
-version = "0.1.0"
-edition = "2021"
-authors = ["TankoVault contributors"]
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 description = "DPoP proof keys for the tessera session system: a non-extractable WebCrypto key in IndexedDB, or a software P-256 key for native clients."
 
@@ -26,7 +29,7 @@ windows-cng = ["software", "dep:sha2", "dep:windows"]
 
 [dependencies]
 # The `ProofSigner` contract and `PublicJwk` these backends implement.
-tessera-client = { path = "../tessera-client" }
+tessera-client = { workspace = true }
 
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
@@ -57,9 +60,8 @@ secrecy = { version = "0.10", optional = true }
 # NCrypt signs a digest, not a message.
 sha2 = { version = "0.11", optional = true }
 
-# The NCrypt calls behind `windows-cng`. Already in this lockfile at this version (through
-# `notify-rust`); `winsafe`, which the app prefers, has no NCrypt bindings. Every call is
-# `unsafe`, so it is confined to `src/windows.rs` (see `[lints.rust]` below).
+# The NCrypt calls behind `windows-cng`. Every call is `unsafe`, so it is confined to
+# `src/windows.rs` (see the lint table below).
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", optional = true, features = ["Win32_Security_Cryptography"] }
 
@@ -84,15 +86,17 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-# A suppression must be `#[expect(..., reason = "...")]`, never a bare `#[allow(...)]`, so that
-# one which stops being necessary warns instead of living on silently. Matches the host
-# workspace; see the note in the root `Cargo.toml`.
+cargo = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+# `#[expect(…, reason = "…")]`, never a bare `#[allow(…)]`: an `expect` warns once its claim
+# stops holding.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
-module_name_repetitions = "allow"
+# Duplicate transitive versions are budgeted in `deny.toml`, with a reason per skip.
+multiple_crate_versions = "allow"
 must_use_candidate = "allow"
-# The doc-comment gate, the same table as the host workspace's. `pedantic` carries the first two;
-# they are named so that a change to the group cannot drop them.
+# The doc-comment gate (TimSchoenle/actions docs/doc-comments/RUST.md). `pedantic` carries some
+# of these; naming them keeps them if the group changes.
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
 doc_markdown = "warn"
@@ -100,15 +104,6 @@ too_long_first_doc_paragraph = "warn"
 doc_link_with_quotes = "warn"
 doc_broken_link = "warn"
 doc_include_without_cfg = "warn"
-# `crate::models` is this crate's DTO namespace: a screen that renders a payload needs most
-# of it, and spelling out fifteen imports per view obscures more than it documents.
-wildcard_imports = "allow"
-# `rsx!` markup is long, so `clippy.toml` raises the threshold to 250 lines. A component past
-# that holds more than one screen region and is split into one component per region.
-too_many_lines = "warn"
-# Screen-local helpers are deliberately declared next to the handler that uses them instead of
-# hoisted above the hooks, which would separate them from their only caller.
-items_after_statements = "allow"
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

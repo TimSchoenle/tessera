@@ -214,10 +214,10 @@ impl ProofState {
 
     fn ath_for(&self, access_token: &str) -> String {
         let mut observed = self.lock();
-        if let Some((token, ath)) = &observed.ath {
-            if token == access_token {
-                return ath.clone();
-            }
+        if let Some((token, ath)) = &observed.ath
+            && token == access_token
+        {
+            return ath.clone();
         }
         let ath = access_token_hash(access_token);
         observed.ath = Some((access_token.to_owned(), ath.clone()));
