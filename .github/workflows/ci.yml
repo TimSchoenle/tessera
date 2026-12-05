@@ -490,11 +490,17 @@ jobs:
         with:
           persist-credentials: false
           path: head
+      # The head checkout is the merge of the pull request into its base, so the base to compare
+      # against is that merge's first parent, not `pull_request.base.sha`: that is where the
+      # branch started, and the base branch may have moved on since.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 2
           path: base
+      - name: check out the merge's base parent
+        working-directory: base
+        run: git checkout --detach HEAD^1
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           rust-src-dir: head

@@ -134,12 +134,20 @@ pub fn access_token(keys: &TokenKeys, bound: bool) -> String {
         .to_owned()
 }
 
-/// The same token with its last signature character flipped: the forged-token path.
+/// The same token with one signature character flipped: the forged-token path, which pays for
+/// the full signature check.
+///
+/// Not the last character: of an Ed25519 signature's 86 base64 characters, the last carries only
+/// 2 bits, and flipping one of its 4 padding bits leaves a non-canonical encoding the decoder
+/// refuses before any curve arithmetic. The `jti` makes each run's signature differ, so the old
+/// choice measured the cheap path or the full check depending on that run's last character.
 pub fn forged(token: &str) -> String {
-    let mut forged = token.to_owned();
-    let last = forged.pop().unwrap_or('A');
-    forged.push(if last == 'A' { 'B' } else { 'A' });
-    forged
+    let mut chars: Vec<char> = token.chars().collect();
+    let at = chars.len().saturating_sub(10);
+    if let Some(c) = chars.get_mut(at) {
+        *c = if *c == 'A' { 'B' } else { 'A' };
+    }
+    chars.into_iter().collect()
 }
 
 /// A fresh proof for `method` on `/v1/me`, bound to `token`, with a current nonce.
