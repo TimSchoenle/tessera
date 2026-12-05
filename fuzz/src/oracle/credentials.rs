@@ -8,8 +8,8 @@
 //! - no `Authorization` header: no credentials, whatever else is there;
 //! - more than one `Authorization`, or more than one `DPoP`: `Repeated`;
 //! - a value that is not visible ASCII (space and tab allowed): `Malformed`;
-//! - `Authorization` is a scheme, one space, and a token that after trimming is non-empty and
-//!   holds no space; the scheme is `Bearer` or `DPoP` in any case; anything else: `Malformed`;
+//! - `Authorization` is a scheme, one space, and a token that after trimming is `token68`
+//!   (RFC 9110 §11.2); the scheme is `Bearer` or `DPoP` in any case; anything else: `Malformed`;
 //! - `Authorization: DPoP` without a `DPoP` header: `MissingProof`.
 //!
 //! And whatever it returns, its `Debug` output must not contain the token or the proof.
@@ -114,7 +114,12 @@ fn model(authorization: &[Vec<u8>], dpop: &[Vec<u8>]) -> Expected {
         return Expected::Err(HeaderError::Malformed);
     };
     let token = token.trim_matches([' ', '\t']);
-    if token.is_empty() || token.contains(' ') {
+    let body = token.trim_end_matches('=');
+    let token68 = !body.is_empty()
+        && body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._~+/".contains(c));
+    if !token68 {
         return Expected::Err(HeaderError::Malformed);
     }
     let scheme = match scheme.to_ascii_lowercase().as_str() {

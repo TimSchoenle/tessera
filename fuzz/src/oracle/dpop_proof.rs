@@ -10,14 +10,17 @@
 //! would never produce still carries a valid signature) and computes, from the RFC and the
 //! crate's documented check order, which refusal it must get, or that it must verify:
 //!
-//! 1. shape, `typ`, then `alg` (`Algorithm`), then the embedded key as sent (`Key`);
-//! 2. the signature, under the embedded key, over well-typed claims (`Signature`);
+//! 1. shape, `typ` and no `crit` (`Malformed`), then `alg` (`Algorithm`), then the embedded key
+//!    as sent (`Key`);
+//! 2. the signature, under the embedded key (`Signature`), then well-typed claims (`Malformed`);
 //! 3. `htm` (`Method`), `htu` against the configured origin (`Target`), the nonce (`UseNonce`),
 //!    `iat` within the window (`Clock`), `ath` (`TokenBinding`), the bound key (`KeyBinding`);
 //! 4. then replay: a proof that verified once is `Replayed` the second time, on both paths.
 //!
+//! Registered JWT claims a proof does not use (`aud`, `exp`, `nbf`, `iss`, `sub`) are ignored
+//! when well-typed; an ill-typed one may be refused as `Malformed`.
 //! Where the input steps outside what the model claims to know (header or JWK members beyond the
-//! ones RFC 9449 names, or registered JWT claims a proof does not use), the JWT library may also
+//! ones RFC 9449 names), the JWT library may also
 //! refuse it as `Malformed` or `Signature`; it may never accept what the model refuses. A
 //! `UseNonce` refusal must come with a retry nonce that the same proof key can use.
 //!
@@ -239,8 +242,15 @@ pub fn check(data: &str) {
         );
         match request.corrupt.as_deref() {
             Some("sig") => {
-                let last = proof.pop().expect("a signature is not empty");
-                proof.push(if last == 'A' { 'B' } else { 'A' });
+                // A character well inside the signature, so the segment stays canonical
+                // base64 and only the signature check can catch it.
+                let at = proof.len() - 10;
+                let flipped = if proof.as_bytes()[at] == b'A' {
+                    "B"
+                } else {
+                    "A"
+                };
+                proof.replace_range(at..=at, flipped);
             }
             Some("dot") => proof.push_str(".x"),
             _ => {}
@@ -364,13 +374,23 @@ fn model(
     let header = header.as_object().expect("built as an object");
     let claims_map = claims.as_object().expect("built as an object");
     // Members the model knows the meaning of; anything else is the JWT library's business.
-    let unknown_header = header
-        .keys()
-        .any(|k| !matches!(k.as_str(), "typ" | "alg" | "jwk"));
-    let unknown_claim = claims_map
-        .keys()
-        .any(|k| matches!(k.as_str(), "exp" | "nbf" | "aud" | "iss" | "sub"));
-    let lenient = unknown_header || unknown_claim;
+    // A registered claim of the wrong JSON type may be refused by the library's own claim
+    // parsing; one of the right type is ignored.
+    let ill_typed_registered = claims_map.iter().any(|(name, value)| match name.as_str() {
+        "exp" | "nbf" => !value.is_number(),
+        "iss" | "sub" => !value.is_string(),
+        "aud" => {
+            !(value.is_string()
+                || value
+                    .as_array()
+                    .is_some_and(|list| list.iter().all(Value::is_string)))
+        }
+        _ => false,
+    });
+    let lenient = ill_typed_registered
+        || header
+            .keys()
+            .any(|k| !matches!(k.as_str(), "typ" | "alg" | "jwk"));
     let refuse = |error, lenient| Expected {
         outcome: Err(error),
         lenient,
@@ -379,7 +399,8 @@ fn model(
     if request.corrupt.as_deref() == Some("dot") {
         return refuse(DpopError::Malformed, false);
     }
-    if header.get("typ") != Some(&json!("dpop+jwt")) {
+    // No JWS extension is understood, so none may be critical (RFC 7515 §4.1.11).
+    if header.get("typ") != Some(&json!("dpop+jwt")) || header.contains_key("crit") {
         return refuse(DpopError::Malformed, false);
     }
     if header.get("alg") != Some(&json!("ES256")) {
@@ -428,7 +449,8 @@ fn model(
         && optional_string("ath")
         && optional_string("nonce");
     if !well_typed {
-        return refuse(DpopError::Signature, lenient);
+        // Genuinely signed, so the proof is broken rather than forged.
+        return refuse(DpopError::Malformed, lenient);
     }
     let lenient_after = |error| refuse(error, lenient);
     if string("htm") != Some(request.method.as_str()) {

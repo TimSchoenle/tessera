@@ -1,14 +1,17 @@
 //! Reads the `Date` response header, the server clock a proof's `iat` is measured against.
 
+const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 /// An IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`, RFC 9110 §5.6.7) as unix seconds.
 ///
-/// `None` for anything else, the two obsolete formats included: servers must send this one.
+/// `None` for anything else, the two obsolete formats included (servers must send this one), and
+/// for a day name that is not the date's.
 pub fn parse_http_date(text: &str) -> Option<i64> {
-    let (_weekday, rest) = text.trim().split_once(", ")?;
+    let (weekday, rest) = text.trim().split_once(", ")?;
     let mut parts = rest.split(' ');
     let day = two_digits(parts.next()?)?;
     let month_name = parts.next()?;
@@ -37,7 +40,13 @@ pub fn parse_http_date(text: &str) -> Option<i64> {
     {
         return None;
     }
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+    let days = days_from_civil(year, month, day);
+    // 1970-01-01, day 0, was a Thursday.
+    let index = usize::try_from(days.rem_euclid(7)).ok()?;
+    if WEEKDAYS[index] != weekday {
+        return None;
+    }
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// A field of exactly two ASCII digits.
@@ -115,6 +124,9 @@ mod tests {
             "Sun, 06 Foo 1994 08:49:37 GMT",
             "Sun, 06 Nov 1994 24:00:00 GMT",
             "Sun, 06 Nov 1994 08:49 GMT",
+            // Found by the `http_date` fuzz oracle: the day name was not checked.
+            "Mon, 06 Nov 1994 08:49:37 GMT",
+            "sun, 06 Nov 1994 08:49:37 GMT",
         ] {
             assert_eq!(parse_http_date(text), None, "{text}");
         }
