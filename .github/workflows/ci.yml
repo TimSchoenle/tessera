@@ -476,7 +476,6 @@ jobs:
     permissions:
       contents: read
     env:
-      GUNGRAUN_HOME: ${{ runner.temp }}/gungraun
       # Must match `gungraun` in bench/Cargo.lock.
       # renovate: datasource=crate depName=gungraun-runner
       GUNGRAUN_RUNNER_VERSION: 0.20.1
@@ -500,6 +499,10 @@ jobs:
           cache-workspaces: |
             head/bench
             base/bench
+      # Both runs must share one results directory for the comparison. `runner` is not available
+      # in a job-level `env`, hence a step.
+      - name: shared gungraun home
+        run: echo "GUNGRAUN_HOME=${RUNNER_TEMP}/gungraun" >> "$GITHUB_ENV"
       - name: install valgrind
         run: |
           set -euo pipefail
