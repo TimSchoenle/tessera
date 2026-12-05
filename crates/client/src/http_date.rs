@@ -10,6 +10,15 @@
 /// `None` for anything else, and for a date before 1970 or after 9999, or with a leap second:
 /// no server clock worth correcting against sends one.
 pub fn parse_http_date(text: &str) -> Option<i64> {
+    // `httpdate`'s RFC 850 reader skips the separator between the year and the hour, so
+    // `Sunday, 06-Nov-94X08:49:37 GMT` would read as a date. The long day name (longer than
+    // IMF-fixdate's three letters) marks that form; its rest must have the space there.
+    if let Some((day_name, rest)) = text.trim().split_once(", ")
+        && day_name.len() > 3
+        && rest.as_bytes().get(9) != Some(&b' ')
+    {
+        return None;
+    }
     let at = httpdate::parse_http_date(text).ok()?;
     let seconds = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     i64::try_from(seconds).ok()
@@ -80,6 +89,8 @@ mod tests {
             "sun, 06 Nov 1994 08:49:37 GMT",
             "Monday, 06-Nov-94 08:49:37 GMT",
             "Mon Nov  6 08:49:37 1994",
+            // Found in review: `httpdate` does not check this separator itself.
+            "Sunday, 06-Nov-94X08:49:37 GMT",
         ] {
             assert_eq!(parse_http_date(text), None, "{text}");
         }

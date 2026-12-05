@@ -28,7 +28,8 @@ pub fn cutoff(now: OffsetDateTime, keep: time::Duration) -> Option<OffsetDateTim
 /// is dropped, so `task`'s future must be safe to drop at any await.
 ///
 /// # Panics
-/// If `every` is zero, as `tokio::time::interval` does.
+/// Outside a Tokio runtime, because it spawns the loop, and if `every` is zero, as
+/// `tokio::time::interval` does.
 pub fn spawn_periodic<F, Fut, E>(
     name: &'static str,
     every: Duration,
@@ -70,7 +71,8 @@ where
 /// Failures are logged and the loop goes on, as [`spawn_periodic`] does.
 ///
 /// # Panics
-/// Never: [`SESSION_PRUNE_EVERY`] is not zero.
+/// Outside a Tokio runtime, because it spawns the sweep task. Not on its period:
+/// [`SESSION_PRUNE_EVERY`] is not zero.
 pub fn spawn_session_prune<F, Fut, E>(
     policy: &Policy,
     history: time::Duration,
@@ -206,12 +208,12 @@ mod tests {
             .await
             .expect("the first sweep runs at once")
             .expect("a cutoff");
+        let received = time::OffsetDateTime::now_utc();
         cancel.cancel();
         task.await.expect("the loop stops on cancellation");
-        assert!(started - before >= policy.marker_window() - time::Duration::seconds(1));
-        assert!(
-            time::OffsetDateTime::now_utc() - before
-                <= policy.marker_window() + time::Duration::seconds(5)
-        );
+        // The sweep ran somewhere between `started` and `received`, so its cutoff lies the
+        // marker window before some instant in that span, however late the first tick came.
+        assert!(before >= started - policy.marker_window());
+        assert!(before <= received - policy.marker_window());
     }
 }
