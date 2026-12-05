@@ -1,0 +1,39 @@
+[package]
+name = "tessera-redis"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A tessera change source whose hints travel by Redis pub/sub, confirmed against the session store they describe, and a shared DPoP replay guard."
+# Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
+publish = false
+
+# Opt-in: the tests need Docker (an ephemeral Redis container).
+[features]
+integration = []
+
+[dependencies]
+tessera-core = { workspace = true }
+tessera-feed = { workspace = true }
+# The workspace's Redis client (rustls), rather than a second one: pub/sub is in its default
+# command set.
+fred = { workspace = true }
+# The Redis URL can carry a password.
+secrecy = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tessera-sqlite = { workspace = true }
+tessera-testkit = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite"] }
+tokio-util = { workspace = true }
+uuid = { workspace = true }
+testcontainers-modules = { workspace = true, features = ["redis"] }
+testcontainers = { workspace = true }
+
+[lints]
+workspace = true
