@@ -1,0 +1,463 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Nothing granted by default: each job requests only the scopes it needs.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+  # Every `query!` compiles against the committed `.sqlx` caches; the `sqlx` job verifies them.
+  SQLX_OFFLINE: "true"
+  # Must match the `sqlx` in `Cargo.lock`: a CLI from another minor writes a cache the crates reject.
+  # renovate: datasource=crate depName=sqlx-cli
+  SQLX_CLI_VERSION: 0.9.1
+
+jobs:
+  # Each pull request in a stack runs this workflow, so one push near the bottom re-runs it once
+  # per pull request above. The expensive tier (coverage, the feature sets, msrv) runs only where
+  # its verdict decides something: on the lowest unmerged pull request, which merges next, and on
+  # the top one, which carries the whole change. Safe only because a stack merges bottom-up and
+  # each merge rebases the next, re-running this with the full tier.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      heavy: ${{ steps.stack.outputs.heavy }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: stack tier
+        id: stack
+        env:
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          LOWEST: ${{ github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref }}
+          TOP: ${{ github.event.pull_request.stack.position == github.event.pull_request.stack.size }}
+          POSITION: ${{ github.event.pull_request.stack.position }}
+          SIZE: ${{ github.event.pull_request.stack.size }}
+        run: |
+          set -euo pipefail
+          if [ "$STACKED" != "true" ] || [ "$LOWEST" = "true" ] || [ "$TOP" = "true" ]; then
+            heavy=true
+          else
+            heavy=false
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          if [ "$STACKED" = "true" ]; then
+            echo "::notice::stacked pull request $POSITION of $SIZE: expensive tier $heavy"
+          fi
+
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: clippy (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `integration` compiles the Docker-gated suites; a test file whose `cfg` is not met is
+          # silently empty, so it is linted on its own.
+          - name: workspace
+            args: --workspace --all-targets
+          - name: integration
+            args: --workspace --all-targets --features integration
+          - name: keys software
+            args: -p tessera-keys --all-targets --features software
+          - name: keys web (wasm32)
+            args: -p tessera-keys -p tessera-client --all-targets --features tessera-keys/web --target wasm32-unknown-unknown
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: TimSchoenle/actions/actions/rust/clippy@ded012bb09f11e42381c9b1b7c3ff0dbc09156bf # tag=actions-rust-clippy-v2.0.1
+        with:
+          source_directory: .
+          clippy_arguments: ${{ matrix.args }}
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: TimSchoenle/actions/actions/rust/test@0103074813f9108bc51142caa830d66809db4c06 # tag=actions-rust-test-v2.0.4
+        with:
+          source_directory: .
+          test_arguments: --workspace --locked
+
+  # Postgres and Redis through testcontainers, SQLite in a scratch file: every backend against the
+  # shared `tessera-testkit` contract suite.
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo test --workspace --locked --features integration
+
+  # Kept apart from `test` and out of `ci`'s `needs`, so a Codecov outage fails this job alone.
+  # The upload authenticates with this job's OIDC token.
+  coverage:
+    name: coverage
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # Required to checkout the code
+      id-token: write # Required to authenticate the Codecov upload with OIDC
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Run Coverage
+        uses: TimSchoenle/actions/actions/rust/coverage-codecov@0103074813f9108bc51142caa830d66809db4c06 # tag=actions-rust-coverage-codecov-v2.1.4
+        with:
+          source_directory: .
+          test_arguments: --workspace --features integration
+          flags: rust
+          name: tessera
+
+  # Each crate built on its own, with no dev-dependencies in the graph: catches a feature only
+  # unified in by a dev-dependency or a sibling crate.
+  features:
+    name: features (${{ matrix.args }})
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        args:
+          - -p tessera-core
+          - -p tessera-tower
+          - -p tessera-axum
+          - -p tessera-feed
+          - -p tessera-memory
+          - -p tessera-pg
+          - -p tessera-sqlite
+          - -p tessera-redis
+          - -p tessera-testkit
+          - -p tessera-client
+          - -p tessera-keys
+          - -p tessera-keys --features software
+          - -p tessera-keys --features windows-cng
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: TimSchoenle/actions/actions/rust/cargo-check@49acdef9979f343817ec2a85ddd25e5f34befc8b # tag=actions-rust-cargo-check-v2.0.0
+        with:
+          source_directory: .
+          check_arguments: --lib ${{ matrix.args }}
+
+  doc:
+    name: doc
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      RUSTDOCFLAGS: "-D warnings"
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo doc --workspace --no-deps
+      - run: cargo doc -p tessera-keys --no-deps --features software,windows-cng
+      - run: cargo test --doc --workspace
+
+  # Recompiles every `query!` against a migrated database and fails if a `.sqlx` cache is stale.
+  # Every other job only consumes the caches offline, so this is what keeps the SQL verified.
+  sqlx:
+    name: sqlx offline cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Digest-pinned: the cache is only verified against a known database. Renovate moves it.
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tessera
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SQLX_OFFLINE: "false"
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: install sqlx-cli
+        run: cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite --locked --version "$SQLX_CLI_VERSION"
+      # `tessera-pg`'s migrator creates the `tessera` schema itself; the CLI does not.
+      - name: tessera-pg cache is up to date
+        working-directory: crates/pg
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/tessera
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          psql -h localhost -U postgres -d tessera -c 'CREATE SCHEMA tessera'
+          cargo sqlx migrate run --source migrations
+          cargo sqlx prepare --check -- --all-targets --features integration
+      - name: tessera-sqlite cache is up to date
+        working-directory: crates/sqlite
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="sqlite://${RUNNER_TEMP}/tessera.db"
+          cargo sqlx database create
+          cargo sqlx migrate run --source migrations
+          cargo sqlx prepare --check -- --all-targets --features integration
+
+  deny:
+    name: deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          command-arguments: -D unnecessary-skip
+
+  msrv:
+    name: msrv
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: msrv
+        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+          target: wasm32-unknown-unknown
+      # `rust-toolchain.toml` would otherwise win over the toolchain installed above.
+      - run: cargo check --workspace --all-targets --features integration
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+      - run: cargo check -p tessera-keys -p tessera-client --features tessera-keys/web --target wasm32-unknown-unknown
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+
+  # `tessera-keys`' WebCrypto key stored in IndexedDB, reopened and used to sign, in headless
+  # Chrome and Firefox. No hosted runner drives Safari headless.
+  browser:
+    name: browser (Chrome + Firefox)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          target: wasm32-unknown-unknown
+      # The runner refuses a module built by another `wasm-bindgen`, so its version is read from
+      # the lockfile rather than pinned a second time.
+      - name: wasm-bindgen version
+        id: wasm_bindgen
+        run: |
+          set -euo pipefail
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: wasm-bindgen@${{ steps.wasm_bindgen.outputs.version }}
+      # The runner image ships both browsers and their drivers; the test runner picks the browser
+      # from whichever driver variable is set.
+      - name: wasm-bindgen-test (Chrome)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          cargo test -p tessera-keys --features web --target wasm32-unknown-unknown
+      - name: wasm-bindgen-test (Firefox)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          export GECKODRIVER="$GECKOWEBDRIVER/geckodriver"
+          cargo test -p tessera-keys --features web --target wasm32-unknown-unknown
+
+  # The CNG backend, the workspace's only `unsafe`, compiles and runs nowhere else. Hosted runners
+  # have no TPM, so this exercises the software key storage provider; the TPM case skips itself.
+  windows-keys:
+    name: windows-keys (CNG)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          components: clippy
+      - run: cargo clippy -p tessera-keys --features windows-cng --all-targets -- -D warnings
+      - run: cargo test -p tessera-keys --features windows-cng
+
+  # The crates resolve as a consumer will take them: a git dependency, outside this workspace.
+  consumer-smoke-test:
+    name: consumer smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: Build a throwaway crate depending on this checkout by git URL
+        run: |
+          set -euo pipefail
+          # A consumer sets neither: the `query!` macros must fall back to the committed caches.
+          unset SQLX_OFFLINE DATABASE_URL
+          cargo new --bin "${RUNNER_TEMP}/consumer"
+          # Outside this checkout, so it would build on the runner's default toolchain.
+          cp rust-toolchain.toml "${RUNNER_TEMP}/consumer/"
+          cd "${RUNNER_TEMP}/consumer"
+          for crate in tessera-core tessera-axum tessera-memory tessera-pg tessera-sqlite tessera-redis tessera-feed tessera-client; do
+            cargo add "$crate" --git "file://${GITHUB_WORKSPACE}"
+          done
+          printf 'use tessera_axum as _;\nuse tessera_memory as _;\nuse tessera_pg as _;\nuse tessera_sqlite as _;\nuse tessera_redis as _;\nuse tessera_feed as _;\nuse tessera_client as _;\n\nfn main() {}\n' > src/main.rs
+          cargo build
+
+  ci:
+    name: ci
+    if: always()
+    needs:
+      [
+        changes,
+        fmt,
+        clippy,
+        test,
+        integration,
+        features,
+        doc,
+        sqlx,
+        deny,
+        msrv,
+        browser,
+        windows-keys,
+        consumer-smoke-test,
+      ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if any job failed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "all gates green"
