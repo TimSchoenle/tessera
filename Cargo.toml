@@ -63,11 +63,13 @@ arc-swap = "1.7"
 axum = { version = "0.8", features = ["macros", "json", "query"] }
 axum-extra = { version = "0.12", features = ["cookie", "typed-header", "query"] }
 base64 = "0.23"
-ed25519-dalek = "2.2"
+ed25519-dalek = { version = "2.2", features = ["pkcs8", "pem"] }
 fred = { version = "10.1", features = ["enable-rustls"] }
+futures-executor = "0.3"
 futures-util = "0.3"
 hmac = "0.13"
 http = "1"
+httpdate = "1.0"
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 rand = "0.10"
 secrecy = { version = "0.10", features = ["serde"] }

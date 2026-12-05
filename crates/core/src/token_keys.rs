@@ -7,6 +7,7 @@
 
 use base64::Engine as _;
 use ed25519_dalek::Signer as _;
+use ed25519_dalek::pkcs8::DecodePrivateKey as _;
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, ThumbprintHash};
 use jsonwebtoken::{Algorithm, DecodingKey};
 use rand::Rng as _;
@@ -16,7 +17,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-/// The DER prefix of an RFC 8410 PKCS#8 Ed25519 private key; the 32-byte seed follows it.
+/// The DER prefix of an RFC 8410 PKCS#8 v1 Ed25519 private key; the 32-byte seed follows it.
+/// Only [`generate_signing_key`] writes it: reading goes through `ed25519-dalek`'s decoder.
 const PKCS8_ED25519_PREFIX: [u8; 16] = [
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ];
@@ -203,17 +205,18 @@ impl std::fmt::Debug for Ed25519Signer {
 }
 
 impl Ed25519Signer {
-    /// Loads an RFC 8410 PKCS#8 DER private key.
+    /// Loads an RFC 8410 PKCS#8 DER private key, v1 or v2. A v2 key's embedded public key must
+    /// be the private key's own.
     ///
     /// # Errors
     /// [`TokenKeyError::PrivateKey`] for anything else.
     pub fn from_pkcs8_der(private: &SecretSlice<u8>) -> Result<Self, TokenKeyError> {
-        let der = private.expose_secret();
-        let seed = der
-            .strip_prefix(&PKCS8_ED25519_PREFIX[..])
-            .and_then(|seed| <&[u8; 32]>::try_from(seed).ok())
-            .ok_or(TokenKeyError::PrivateKey)?;
-        let key = ed25519_dalek::SigningKey::from_bytes(seed);
+        let key = ed25519_dalek::SigningKey::from_pkcs8_der(private.expose_secret())
+            .map_err(|_| TokenKeyError::PrivateKey)?;
+        Self::from_signing_key(key)
+    }
+
+    fn from_signing_key(key: ed25519_dalek::SigningKey) -> Result<Self, TokenKeyError> {
         let x =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes());
         let public = PublicKey::from_jwk(
@@ -232,19 +235,9 @@ impl Ed25519Signer {
     /// # Errors
     /// [`TokenKeyError::PrivateKey`] for anything else, an encrypted key included.
     pub fn from_pkcs8_pem(pem: &SecretString) -> Result<Self, TokenKeyError> {
-        let text = pem.expose_secret();
-        let (begin, end) = pem_armour(PEM_LABEL);
-        let body = text
-            .split_once(begin.as_str())
-            .and_then(|(_, rest)| rest.split_once(end.as_str()))
-            .map(|(body, _)| body)
-            .ok_or(TokenKeyError::PrivateKey)?;
-        let base64: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-        let der = base64::engine::general_purpose::STANDARD
-            .decode(base64)
-            .map(SecretSlice::from)
+        let key = ed25519_dalek::SigningKey::from_pkcs8_pem(pem.expose_secret())
             .map_err(|_| TokenKeyError::PrivateKey)?;
-        Self::from_pkcs8_der(&der)
+        Self::from_signing_key(key)
     }
 }
 
@@ -403,18 +396,6 @@ impl TokenKeys {
     }
 }
 
-/// The PEM label of an unencrypted PKCS#8 private key (RFC 7468 §10).
-const PEM_LABEL: &str = "PRIVATE KEY";
-
-/// The begin and end lines of a PEM block labelled `label`, built rather than written out so the
-/// source holds no armour a secret scanner reads as a committed key.
-fn pem_armour(label: &str) -> (String, String) {
-    (
-        format!("-----BEGIN {label}-----"),
-        format!("-----END {label}-----"),
-    )
-}
-
 /// A fresh random Ed25519 private key, as PKCS#8 DER.
 #[must_use]
 pub fn generate_signing_key() -> SecretSlice<u8> {
@@ -450,6 +431,19 @@ fn ed25519_point(x: &str) -> Result<(), TokenKeyError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use ed25519_dalek::pkcs8::{EncodePrivateKey as _, KeypairBytes, PublicKeyBytes};
+
+    /// The PEM label of an unencrypted PKCS#8 private key (RFC 7468 §10).
+    const PEM_LABEL: &str = "PRIVATE KEY";
+
+    /// The begin and end lines of a PEM block labelled `label`, built rather than written out so
+    /// the source holds no armour a secret scanner reads as a committed key.
+    fn pem_armour(label: &str) -> (String, String) {
+        (
+            format!("-----BEGIN {label}-----"),
+            format!("-----END {label}-----"),
+        )
+    }
 
     pub(crate) fn profile() -> TokenProfile {
         TokenProfile {
@@ -604,6 +598,32 @@ pub(crate) mod tests {
                 "{what}"
             );
         }
+    }
+
+    /// The hand-rolled loader matched the v1 byte layout exactly, so a v2 key (RFC 5958, the
+    /// public key embedded) was refused although it is the same key.
+    #[test]
+    fn a_pkcs8_v2_key_loads_and_its_public_key_must_match() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let v2 = key.to_pkcs8_der().expect("encodes");
+        let loaded =
+            Ed25519Signer::from_pkcs8_der(&SecretSlice::from(v2.as_bytes().to_vec())).expect("v2");
+        assert_eq!(
+            loaded.public_key().kid(),
+            signer_from_seed(7).public_key().kid()
+        );
+
+        let other = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let mismatched = KeypairBytes {
+            secret_key: [7; 32],
+            public_key: Some(PublicKeyBytes(other.verifying_key().to_bytes())),
+        }
+        .to_pkcs8_der()
+        .expect("encodes");
+        assert_eq!(
+            Ed25519Signer::from_pkcs8_der(&SecretSlice::from(mismatched.as_bytes().to_vec())).err(),
+            Some(TokenKeyError::PrivateKey)
+        );
     }
 
     #[test]

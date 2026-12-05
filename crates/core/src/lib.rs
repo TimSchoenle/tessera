@@ -17,8 +17,6 @@ mod refresh;
 mod sessions;
 mod staged;
 mod subject;
-#[cfg(test)]
-mod test_executor;
 mod token;
 mod token_keys;
 

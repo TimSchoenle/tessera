@@ -361,9 +361,9 @@ pub fn reserved_claim_collision<C: Serialize>(sample: &C) -> Option<&'static str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_executor::block_on;
     use crate::token_keys::Rotation;
     use crate::token_keys::tests::{keys_from_seed, profile, signer_from_seed};
+    use futures_executor::block_on;
     use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
     use secrecy::ExposeSecret as _;
 

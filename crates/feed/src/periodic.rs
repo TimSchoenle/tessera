@@ -4,6 +4,7 @@ use std::fmt::Display;
 use std::future::Future;
 use std::time::Duration;
 
+use tessera_core::Policy;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 
@@ -27,7 +28,8 @@ pub fn cutoff(now: OffsetDateTime, keep: time::Duration) -> Option<OffsetDateTim
 /// is dropped, so `task`'s future must be safe to drop at any await.
 ///
 /// # Panics
-/// If `every` is zero, as `tokio::time::interval` does.
+/// Outside a Tokio runtime, because it spawns the loop, and if `every` is zero, as
+/// `tokio::time::interval` does.
 pub fn spawn_periodic<F, Fut, E>(
     name: &'static str,
     every: Duration,
@@ -58,9 +60,50 @@ where
     })
 }
 
+/// Spawns a backend's session sweep, the part of `spawn_maintenance` every backend shares.
+///
+/// Every [`SESSION_PRUNE_EVERY`] until `cancel` fires, `prune` deletes the ended sessions and dead
+/// refresh tokens from before the cutoff it is given and answers how many of each it deleted.
+///
+/// `history` is how long an ended session stays listable. It is raised to
+/// [`Policy::marker_window`] if shorter, because an ended session's record is what refuses its
+/// last access tokens until they expire, and a feed that starts afresh loads its markers from it.
+/// Failures are logged and the loop goes on, as [`spawn_periodic`] does.
+///
+/// # Panics
+/// Outside a Tokio runtime, because it spawns the sweep task. Not on its period:
+/// [`SESSION_PRUNE_EVERY`] is not zero.
+pub fn spawn_session_prune<F, Fut, E>(
+    policy: &Policy,
+    history: time::Duration,
+    cancel: CancellationToken,
+    mut prune: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(OffsetDateTime) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(u64, u64), E>> + Send,
+    E: Display,
+{
+    let history = history.max(policy.marker_window());
+    spawn_periodic(
+        "tessera sessions",
+        SESSION_PRUNE_EVERY,
+        cancel,
+        move |now| {
+            let sweep = cutoff(now, history).map(&mut prune);
+            async move {
+                match sweep {
+                    Some(sweep) => sweep.await.map(|(sessions, tokens)| sessions + tokens),
+                    None => Ok(0),
+                }
+            }
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{cutoff, spawn_periodic};
+    use super::{cutoff, spawn_periodic, spawn_session_prune};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
@@ -131,5 +174,46 @@ mod tests {
             .await
             .expect("the pending sweep does not hold up cancellation")
             .expect("the loop stops cleanly");
+    }
+
+    /// A `history` shorter than the marker window is raised to it: pruning an ended session's
+    /// record sooner would let its last access tokens through.
+    #[tokio::test]
+    async fn the_session_sweep_keeps_at_least_the_marker_window() {
+        let policy = tessera_core::Policy {
+            access_ttl: time::Duration::minutes(30),
+            leeway: time::Duration::seconds(30),
+            idle: time::Duration::days(30),
+            absolute: time::Duration::days(90),
+            rotation_grace: time::Duration::seconds(60),
+            revocation_lag: time::Duration::seconds(5),
+            cache_cap: 1_000,
+        };
+        let (sent, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let started = time::OffsetDateTime::now_utc();
+        let task = spawn_session_prune(
+            &policy,
+            time::Duration::ZERO,
+            cancel.clone(),
+            move |before| {
+                let sent = sent.clone();
+                async move {
+                    sent.send(before).map_err(|_| "closed")?;
+                    Ok::<_, &str>((2, 3))
+                }
+            },
+        );
+        let before = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .expect("the first sweep runs at once")
+            .expect("a cutoff");
+        let received = time::OffsetDateTime::now_utc();
+        cancel.cancel();
+        task.await.expect("the loop stops on cancellation");
+        // The sweep ran somewhere between `started` and `received`, so its cutoff lies the
+        // marker window before some instant in that span, however late the first tick came.
+        assert!(before >= started - policy.marker_window());
+        assert!(before <= received - policy.marker_window());
     }
 }

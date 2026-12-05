@@ -109,23 +109,11 @@ pub fn spawn_maintenance(
     history: time::Duration,
     cancel: CancellationToken,
 ) {
-    let history = history.max(policy.marker_window());
     let store = PgStore::new(pool.clone());
-    tessera_feed::spawn_periodic(
-        "tessera sessions",
-        tessera_feed::SESSION_PRUNE_EVERY,
-        cancel.clone(),
-        move |now| {
-            let store = store.clone();
-            async move {
-                let Some(before) = tessera_feed::cutoff(now, history) else {
-                    return Ok(0);
-                };
-                let (sessions, tokens) = store.prune(before).await?;
-                Ok::<_, PgStoreError>(sessions + tokens)
-            }
-        },
-    );
+    tessera_feed::spawn_session_prune(policy, history, cancel.clone(), move |before| {
+        let store = store.clone();
+        async move { store.prune(before).await }
+    });
     let replay = PgReplayGuard::new(pool);
     tessera_feed::spawn_periodic(
         "tessera DPoP replay guard",
