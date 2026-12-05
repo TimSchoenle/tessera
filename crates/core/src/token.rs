@@ -274,7 +274,9 @@ pub fn verify<C: DeserializeOwned + VersionedClaims>(
     now: OffsetDateTime,
 ) -> Result<Verified<C>, TokenError> {
     let header = decode_header(token).map_err(|_| TokenError::Invalid)?;
-    if header.typ.as_deref() != Some(TOKEN_TYPE) {
+    // This crate understands no JWS extension, so any critical one is refused (RFC 7515
+    // §4.1.11); the JWT library would otherwise ignore `crit`.
+    if header.typ.as_deref() != Some(TOKEN_TYPE) || header.crit.is_some() {
         return Err(TokenError::Invalid);
     }
     let (key, algorithm) = header
@@ -590,6 +592,18 @@ mod tests {
             None,
             "a genuine signature with no kid"
         );
+    }
+
+    /// Found by the `access_token` fuzz oracle: the JWT library ignores `crit`, and this crate
+    /// understands no extension, so RFC 7515 §4.1.11 requires refusing any critical one.
+    #[test]
+    fn a_critical_header_extension_is_invalid() {
+        let keys = keys_from_seed(1);
+        let token = minted(&keys, Duration::minutes(30));
+        let claims = payload(token.expose_secret());
+        let mut header = header_of(&keys);
+        header["crit"] = serde_json::json!(["exp"]);
+        assert_eq!(check(&keys, &resigned(&keys, &header, &claims)), None);
     }
 
     /// A key configured for one algorithm refuses a token claiming another under its `kid`.

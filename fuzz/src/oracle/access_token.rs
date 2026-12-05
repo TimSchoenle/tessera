@@ -6,7 +6,7 @@
 //! The input describes a token as a header, a claim set and a signing key. The oracle signs it
 //! for real and computes from the documented contract what `verify` must say:
 //!
-//! - `Invalid` unless `typ` is `at+jwt`, `kid` names the one key held, `alg` is that key's
+//! - `Invalid` unless `typ` is `at+jwt`, there is no `crit`, `kid` names the one key held, `alg` is that key's
 //!   (`EdDSA`), the signature is that key's, `iss` and `aud` are the profile's, and `exp`, `iss`,
 //!   `aud`, `sub` are present;
 //! - then `Invalid` for a `ver` other than 2, `Outdated` for a host claims version (`hv`, 1 when
@@ -206,7 +206,9 @@ fn model(
             .any(|k| !matches!(k.as_str(), "typ" | "kid" | "alg"));
     let header_ok = header.get("typ") == Some(&json!("at+jwt"))
         && header.get("kid") == Some(&json!(token_key(0).kid))
-        && header.get("alg") == Some(&json!("EdDSA"));
+        && header.get("alg") == Some(&json!("EdDSA"))
+        // No JWS extension is understood, so none may be critical (RFC 7515 §4.1.11).
+        && !header.contains_key("crit");
     if !header_ok || signer != 0 || corrupt {
         return (Err(()), lenient);
     }

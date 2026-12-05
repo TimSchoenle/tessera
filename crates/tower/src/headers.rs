@@ -45,7 +45,7 @@ impl std::fmt::Debug for Credentials<'_> {
 pub enum HeaderError {
     /// `Authorization` or `DPoP` appears more than once: which one counts would be a guess.
     Repeated,
-    /// Not valid header text, an unknown scheme, or an empty token.
+    /// Not valid header text, an unknown scheme, or a token that is not `token68`.
     Malformed,
     /// `Authorization: DPoP` without exactly one proof.
     MissingProof,
@@ -65,7 +65,7 @@ pub fn credentials(headers: &HeaderMap) -> Result<Option<Credentials<'_>>, Heade
         .split_once(' ')
         .ok_or(HeaderError::Malformed)?;
     let token = token.trim();
-    if token.is_empty() || token.contains(' ') {
+    if !is_token68(token) {
         return Err(HeaderError::Malformed);
     }
     let scheme = if scheme.eq_ignore_ascii_case("bearer") {
@@ -92,6 +92,16 @@ pub fn credentials(headers: &HeaderMap) -> Result<Option<Credentials<'_>>, Heade
 /// [`HeaderError::Repeated`] for more than one, [`HeaderError::Malformed`] for non-text.
 pub fn dpop_proof(headers: &HeaderMap) -> Result<Option<&str>, HeaderError> {
     single(headers, DPOP)
+}
+
+/// Whether `token` is `token68` (RFC 9110 §11.2), the credential syntax of both schemes
+/// (RFC 6750 §2.1, RFC 9449 §7.1): base64url and base64 characters, then optional `=` padding.
+fn is_token68(token: &str) -> bool {
+    let body = token.trim_end_matches('=');
+    !body.is_empty()
+        && body.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/')
+        })
 }
 
 fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, HeaderError> {
@@ -152,6 +162,26 @@ mod tests {
         ]);
         let shown = format!("{:?}", credentials(&h));
         assert!(!shown.contains("secret"));
+    }
+
+    /// Found by the `credentials` fuzz oracle: a tab inside the token was accepted.
+    #[test]
+    fn a_token_outside_token68_is_malformed() {
+        for value in [
+            "Bearer a\tb",
+            "Bearer a,b",
+            "Bearer =abc",
+            "Bearer a=b",
+            "Bearer \"t\"",
+        ] {
+            let h = headers(&[("authorization", value)]);
+            assert_eq!(credentials(&h), Err(HeaderError::Malformed), "{value}");
+        }
+        let padded = headers(&[("authorization", "Bearer dG9rZW4=")]);
+        assert_eq!(
+            credentials(&padded).map(|c| c.map(|c| c.token)),
+            Ok(Some("dG9rZW4="))
+        );
     }
 
     #[test]

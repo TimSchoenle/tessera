@@ -7,6 +7,7 @@ use super::jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
 use super::key::{access_token_hash, canonical_coordinate, proof_key_thumbprint, thumbprint};
 use super::nonce::Nonces;
 use base64::Engine as _;
+use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -116,8 +117,9 @@ pub fn changes_state(method: &str) -> bool {
 /// [`verify_proof_once`] instead.
 ///
 /// # Errors
-/// The first check that fails: shape, algorithm, key, signature, method, URI, nonce, issue
-/// time, token binding, key binding, then replay. A full wheel is [`DpopError::UseNonce`].
+/// The first check that fails: shape, algorithm, key, signature, the claims' shape
+/// ([`DpopError::Malformed`]), method, URI, nonce, issue time, token binding, key binding, then
+/// replay. A full wheel is [`DpopError::UseNonce`].
 pub fn verify_proof(
     proof: &str,
     check: &ProofCheck<'_>,
@@ -191,9 +193,17 @@ pub(crate) fn check_proof(
     let key = DecodingKey::from_jwk(&jwk).map_err(|_| DpopError::Key)?;
     let mut validation = Validation::new(Algorithm::ES256);
     validation.validate_exp = false;
+    // A proof's audience is its `htu`; RFC 9449 gives `aud` no meaning, and the library's default
+    // would refuse any proof carrying one.
+    validation.validate_aud = false;
     validation.required_spec_claims.clear();
     let claims = decode::<ProofClaims>(proof, &key, &validation)
-        .map_err(|_| DpopError::Signature)?
+        .map_err(|error| match error.kind() {
+            // The signature verified, but the claims do not parse: the client sent a broken
+            // proof, not a forged one.
+            ErrorKind::Json(_) | ErrorKind::Base64(_) | ErrorKind::Utf8(_) => DpopError::Malformed,
+            _ => DpopError::Signature,
+        })?
         .claims;
 
     if claims.htm != check.method {
@@ -251,7 +261,9 @@ fn check_raw_header(proof: &str) -> Result<(), DpopError> {
         .map_err(|_| DpopError::Malformed)?;
     let header: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| DpopError::Malformed)?;
-    if header["typ"] != "dpop+jwt" {
+    // This crate understands no JWS extension, so any critical one is refused (RFC 7515
+    // §4.1.11); the JWT library would otherwise ignore `crit`.
+    if header["typ"] != "dpop+jwt" || header.get("crit").is_some() {
         return Err(DpopError::Malformed);
     }
     if header["alg"] != "ES256" {
@@ -552,7 +564,12 @@ mod tests {
             edit(&mut h);
             format!("{}.{}.{}", b64.encode(h.to_string()), parts[1], parts[2])
         };
-        let cases: [(Edit<'_>, DpopError); 5] = [
+        let cases: [(Edit<'_>, DpopError); 6] = [
+            // RFC 7515 §4.1.11: no extension is understood, so none may be critical.
+            (
+                &|h| h["crit"] = serde_json::json!(["b64"]),
+                DpopError::Malformed,
+            ),
             (&|h| h["alg"] = "HS256".into(), DpopError::Algorithm),
             (&|h| h["alg"] = "none".into(), DpopError::Algorithm),
             (&|h| h["typ"] = "JWT".into(), DpopError::Malformed),
