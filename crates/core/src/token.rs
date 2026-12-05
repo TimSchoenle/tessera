@@ -256,6 +256,24 @@ pub(crate) async fn compact(
     Ok(format!("{input}.{}", b64.encode(signature)))
 }
 
+/// Whether `token`'s header has a `crit` member at all. The JWT library reads `"crit": null` as
+/// no `crit`, but RFC 7515 §4.1.11 allows only a non-empty array, so the raw header decides. A
+/// header that does not decode as a JSON object counts as naming it, which refuses the token.
+fn header_names_crit(token: &str) -> bool {
+    token
+        .split('.')
+        .next()
+        .and_then(|header| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(header)
+                .ok()
+        })
+        .and_then(|bytes| {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
+        })
+        .is_none_or(|header| header.contains_key("crit"))
+}
+
 /// Verifies `token` against `keys`, classifying a genuine but expired token as stale and a
 /// genuine one in a format this release refreshes as outdated.
 ///
@@ -276,7 +294,7 @@ pub fn verify<C: DeserializeOwned + VersionedClaims>(
     let header = decode_header(token).map_err(|_| TokenError::Invalid)?;
     // This crate understands no JWS extension, so any critical one is refused (RFC 7515
     // §4.1.11); the JWT library would otherwise ignore `crit`.
-    if header.typ.as_deref() != Some(TOKEN_TYPE) || header.crit.is_some() {
+    if header.typ.as_deref() != Some(TOKEN_TYPE) || header_names_crit(token) {
         return Err(TokenError::Invalid);
     }
     let (key, algorithm) = header
@@ -603,6 +621,9 @@ mod tests {
         let claims = payload(token.expose_secret());
         let mut header = header_of(&keys);
         header["crit"] = serde_json::json!(["exp"]);
+        assert_eq!(check(&keys, &resigned(&keys, &header, &claims)), None);
+        // Found by the same oracle in CI: the library reads `null` as no `crit` at all.
+        header["crit"] = serde_json::Value::Null;
         assert_eq!(check(&keys, &resigned(&keys, &header, &claims)), None);
     }
 
