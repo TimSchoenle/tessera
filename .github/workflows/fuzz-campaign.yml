@@ -1,0 +1,144 @@
+name: fuzz campaign
+
+# A long libFuzzer run, dispatched by hand. The `fuzz` job in ci.yml is the gate; this is the hunt.
+#
+# Every run is reproducible: the libFuzzer seed is printed and recorded in the artifact name, and
+# the corpus the run grew is uploaded beside any crash. To replay a crash locally, download the
+# artifact and run `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>` from the
+# repository root. A fixed crash is kept as a named file in `fuzz/seeds/<target>/`, where every
+# `cargo test` in `fuzz/` replays it from then on (see fuzz/README.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target to fuzz, or "all".'
+        type: choice
+        default: all
+        options:
+          - all
+          - access_token
+          - credentials
+          - dpop_proof
+          - hint
+          - http_date
+          - revocation_cache
+          - session_lifecycle
+      minutes:
+        description: 'Minutes per target (at most 300).'
+        required: true
+        default: '60'
+      seed:
+        description: 'libFuzzer -seed to reuse a run; empty picks one from the run id.'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      seconds: ${{ steps.plan.outputs.seconds }}
+      seed: ${{ steps.plan.outputs.seed }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+      - name: plan
+        id: plan
+        env:
+          TARGET: ${{ inputs.target }}
+          MINUTES: ${{ inputs.minutes }}
+          SEED: ${{ inputs.seed }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Inputs are free text: validate before they reach a command line.
+          if ! [[ "$MINUTES" =~ ^[0-9]+$ ]] || [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 300 ]; then
+            echo "::error::minutes must be a whole number from 1 to 300"
+            exit 1
+          fi
+          if [ -z "$SEED" ]; then
+            SEED=$(( RUN_ID % 4294967295 + 1 ))
+          elif ! [[ "$SEED" =~ ^[0-9]+$ ]]; then
+            echo "::error::seed must be a whole number"
+            exit 1
+          fi
+          if [ "$TARGET" = "all" ]; then
+            targets='["access_token","credentials","dpop_proof","hint","http_date","revocation_cache","session_lifecycle"]'
+          else
+            targets="[\"$TARGET\"]"
+          fi
+          {
+            echo "targets=$targets"
+            echo "seconds=$(( MINUTES * 60 ))"
+            echo "seed=$SEED"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::libFuzzer seed $SEED, $MINUTES min per target"
+
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    needs: plan
+    runs-on: ubuntu-latest
+    # The campaign itself, plus build and upload.
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: nightly
+          components: rust-src
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-fuzz
+      - name: campaign
+        env:
+          TARGET: ${{ matrix.target }}
+          SECONDS_BUDGET: ${{ needs.plan.outputs.seconds }}
+          SEED: ${{ needs.plan.outputs.seed }}
+        run: |
+          set -euo pipefail
+          host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
+          mkdir -p "fuzz/corpus/$TARGET" "fuzz/artifacts/$TARGET"
+          cargo +nightly fuzz run --target "$host" "$TARGET" \
+            "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" \
+            -- -dict=fuzz/dictionaries/tessera.dict \
+               -max_total_time="$SECONDS_BUDGET" -seed="$SEED" -print_final_stats=1
+      # Uploaded whether or not the run crashed: a grown corpus is what the next campaign, or a
+      # minimisation with `cargo fuzz cmin`, starts from.
+      - name: upload corpus and crashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-seed-${{ needs.plan.outputs.seed }}
+          path: |
+            fuzz/corpus/${{ matrix.target }}
+            fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30

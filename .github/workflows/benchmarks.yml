@@ -1,0 +1,61 @@
+name: benchmarks
+
+# Wall-clock benchmarks with criterion, dispatched by hand. The instruction-count gate runs on
+# every pull request (the `bench` job in ci.yml); timings on a shared runner are too noisy to gate
+# on, so these are for looking at, not for failing a build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: 'Criterion filter (a regex over bench names); empty runs everything.'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  wall:
+    name: wall-clock (criterion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache-workspaces: bench
+      - name: run
+        working-directory: bench
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: |
+          set -euo pipefail
+          if [ -n "$FILTER" ]; then
+            cargo bench --locked --bench wall -- "$FILTER"
+          else
+            cargo bench --locked --bench wall
+          fi
+      - name: upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: criterion-${{ github.sha }}
+          path: bench/target/criterion
+          if-no-files-found: ignore
+          retention-days: 30
