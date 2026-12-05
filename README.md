@@ -121,6 +121,11 @@ one file. On Postgres it is three steps:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers what a host must keep true once it runs:
 locking order, where epochs are bumped, and how sessions end.
 
+To read the policy, the `DPoP` settings and the feed intervals from configuration, turn on the
+`serde` feature of `tessera-core` and `tessera-feed`, or `describe` for terrace-config's reference
+table and JSON Schema. [docs/CONFIGURATION.md](docs/CONFIGURATION.md) covers the keys, the duration
+format and the terrace-config wiring.
+
 ## Compatibility
 
 | | Supported |
@@ -134,6 +139,7 @@ locking order, where epochs are bumped, and how sessions end.
 | Document | Purpose |
 | --- | --- |
 | [tessera](docs/ARCHITECTURE.md) | The session system: access tokens that carry their own authorization claims, a per-subject epoch that flags them stale without a database read per request, rotating refresh tokens with reuse… |
+| [Configuration](docs/CONFIGURATION.md) | Reading tessera's settings from configuration files and the environment, with any serde loader, and with terrace-config's reference table, JSON Schema and contract. |
 
 ## Contributing
 

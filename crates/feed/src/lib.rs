@@ -10,6 +10,13 @@
 //!
 //! It also owns an instance's other background work: [`spawn_key_file_watch`] for a signing key
 //! renewed in place, and [`spawn_periodic`], the loop each backend's pruning runs in.
+//!
+//! # Features
+//!
+//! - `serde`: [`FeedConfig`] reads from and writes to configuration, durations as strings
+//!   such as `30s`.
+//! - `describe`: it also implements `terrace_describe::Describe`, for terrace-config. Pulls
+//!   `terrace-describe` from git.
 
 pub mod hint;
 mod key_file;
@@ -84,13 +91,26 @@ pub trait ChangeSource: Send + Sync {
 }
 
 /// How often the feed checks itself.
-#[derive(Debug, Clone, Copy)]
+///
+/// With the `serde` feature it reads from configuration: every key is optional and falls back to
+/// [`FeedConfig::default`], and durations are strings such as `30s`. A zero interval is
+/// refused when the feed starts ([`FeedError::ZeroInterval`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct FeedConfig {
-    /// How often a heartbeat is requested, which must come back on the subscription.
+    /// How often a heartbeat is requested, which must come back on the subscription. Keep it
+    /// below half the policy's `revocation_lag`.
+    #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
     pub heartbeat: Duration,
     /// How often the whole marker window is also read directly, in case a hint was lost.
+    #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
     pub poll: Duration,
     /// How long to wait before resubscribing after a failure.
+    #[cfg_attr(feature = "serde", serde(with = "tessera_core::duration::std_time"))]
     pub reconnect_delay: Duration,
 }
 
@@ -119,6 +139,37 @@ impl FeedConfig {
                 .min(policy.revocation_lag.unsigned_abs() / 2),
             ..defaults
         }
+    }
+}
+
+/// Hand-written, as for `tessera_core`'s settings: the derive refuses a `Duration` field.
+#[cfg(feature = "describe")]
+impl terrace_describe::Describe for FeedConfig {
+    fn describe(sink: &mut terrace_describe::Sink) {
+        use tessera_core::duration::describe_key;
+        // `run_feed` reads it once, when it starts.
+        sink.reload(terrace_describe::Reload::Restart, |sink| {
+            sink.deny_unknown_fields();
+            describe_key(
+                sink,
+                "heartbeat",
+                "How often a heartbeat is requested, which must come back on the subscription. \
+                 Keep it below half the policy's `revocation_lag`.",
+                false,
+            );
+            describe_key(
+                sink,
+                "poll",
+                "How often the whole marker window is also read directly, in case a hint was lost.",
+                false,
+            );
+            describe_key(
+                sink,
+                "reconnect_delay",
+                "How long to wait before resubscribing after a failure.",
+                false,
+            );
+        });
     }
 }
 

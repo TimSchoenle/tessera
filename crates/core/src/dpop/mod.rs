@@ -21,7 +21,7 @@ pub use key::{ProofKey, access_token_hash, proof_key_thumbprint, thumbprint};
 pub use nonce::Nonces;
 pub(crate) use proof::check_proof;
 pub use proof::{
-    DpopConfig, ProofCheck, VerifiedProof, changes_state, claim_shared, verify_proof,
+    DpopConfig, DpopSettings, ProofCheck, VerifiedProof, changes_state, claim_shared, verify_proof,
     verify_proof_once,
 };
 

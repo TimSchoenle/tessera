@@ -10,10 +10,18 @@ description = "The tessera change feed and background tasks: the ChangeSource co
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false
 
+[features]
+# `Serialize` and `Deserialize` on `FeedConfig`, durations as strings such as `30s`.
+serde = ["dep:serde", "tessera-core/serde"]
+# `terrace_describe::Describe` on `FeedConfig`. Pulls a git dependency; see the workspace manifest.
+describe = ["serde", "dep:terrace-describe", "tessera-core/describe"]
+
 [dependencies]
 tessera-core = { workspace = true }
 # A signing key file's contents.
 secrecy = { workspace = true }
+serde = { workspace = true, optional = true }
+terrace-describe = { workspace = true, optional = true }
 # The hint payloads' JSON.
 serde_json = { workspace = true }
 thiserror = { workspace = true }

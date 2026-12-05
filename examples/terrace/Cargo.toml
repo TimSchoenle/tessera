@@ -1,0 +1,38 @@
+# A workspace of its own, like `fuzz/` and `bench/`: terrace-config is a git dependency with a
+# tree (figment, toml, regex) the libraries' `Cargo.lock` and `cargo deny` budget have no use for.
+[workspace]
+
+[package]
+name = "tessera-terrace-example"
+version = "0.0.0"
+edition = "2024"
+authors = ["Tim Schönle"]
+license = "MIT"
+publish = false
+description = "Loading tessera's settings with terrace-config, and rendering their schema."
+repository = "https://github.com/TimSchoenle/tessera"
+
+[dependencies]
+tessera-core = { path = "../../crates/core", features = ["describe"] }
+tessera-feed = { path = "../../crates/feed", features = ["describe"] }
+# Must pin a release that depends on the same `terrace-describe` tag as tessera's workspace
+# manifest (`terrace-describe-v1.0.1`): Cargo does not unify git dependencies across tags, and two
+# copies of the trait would not satisfy each other.
+terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.19.0", default-features = false, features = ["loader", "schema-cli"] }
+
+# Restated rather than inherited; must not drift below the root manifest's.
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.19.0", default-features = false, features = ["loader", "schema-cli", "testing"] }
+time = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

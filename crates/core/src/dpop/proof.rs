@@ -6,6 +6,7 @@ use super::htu::normalise_htu;
 use super::jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
 use super::key::{access_token_hash, canonical_coordinate, proof_key_thumbprint, thumbprint};
 use super::nonce::Nonces;
+use crate::keys::NonceKeys;
 use base64::Engine as _;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -24,6 +25,77 @@ pub struct DpopConfig {
     pub iat_window: Duration,
     /// The nonce buckets.
     pub nonces: Nonces,
+}
+
+/// The part of a [`DpopConfig`] a deployment configures, without the nonce keys.
+///
+/// With the `serde` feature it reads from configuration: `origin` is required, the durations are
+/// strings such as `2m` and default to [`Self::DEFAULT_IAT_WINDOW`] and
+/// [`Self::DEFAULT_NONCE_BUCKET`]. The keys come from wherever the application keeps secrets;
+/// [`Self::into_config`] joins the two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
+pub struct DpopSettings {
+    /// The public origin (and any path prefix) proofs name, such as `https://app.example.com`.
+    /// Configured, never read from the request's `Host`, which the client controls.
+    pub origin: Url,
+    /// How far a proof's `iat` may stray from the server's clock. Wide, because the nonce supplies
+    /// freshness.
+    #[cfg_attr(
+        feature = "serde",
+        serde(with = "crate::duration", default = "DpopSettings::default_iat_window")
+    )]
+    pub iat_window: Duration,
+    /// The length of one nonce bucket. A nonce is accepted for between one and two buckets.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            with = "crate::duration",
+            default = "DpopSettings::default_nonce_bucket"
+        )
+    )]
+    pub nonce_bucket: Duration,
+}
+
+impl DpopSettings {
+    /// The `iat_window` used when none is configured.
+    pub const DEFAULT_IAT_WINDOW: Duration = Duration::minutes(5);
+    /// The `nonce_bucket` used when none is configured.
+    pub const DEFAULT_NONCE_BUCKET: Duration = Duration::minutes(2);
+
+    /// Settings for `origin`, with the default window and bucket.
+    #[must_use]
+    pub const fn new(origin: Url) -> Self {
+        Self {
+            origin,
+            iat_window: Self::DEFAULT_IAT_WINDOW,
+            nonce_bucket: Self::DEFAULT_NONCE_BUCKET,
+        }
+    }
+
+    /// The verification config these settings describe, issuing nonces under `keys`.
+    #[must_use]
+    pub fn into_config(self, keys: NonceKeys) -> DpopConfig {
+        DpopConfig {
+            origin: self.origin,
+            iat_window: self.iat_window,
+            nonces: Nonces::new(self.nonce_bucket, keys),
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    const fn default_iat_window() -> Duration {
+        Self::DEFAULT_IAT_WINDOW
+    }
+
+    #[cfg(feature = "serde")]
+    const fn default_nonce_bucket() -> Duration {
+        Self::DEFAULT_NONCE_BUCKET
+    }
 }
 
 impl DpopConfig {
@@ -601,5 +673,52 @@ mod tests {
             parts[2]
         );
         assert_eq!(run(&forged, &check(None, None)), Err(DpopError::Signature));
+    }
+
+    #[test]
+    fn settings_build_the_config_they_describe() {
+        let keys = crate::NonceKeys::new(
+            SecretSlice::from(b"nonce-key-0123456789abcdefghijkl".to_vec()),
+            None,
+        )
+        .expect("keys");
+        let built = DpopSettings::new(Url::parse(ORIGIN).expect("origin")).into_config(keys);
+        let expected = config();
+        assert_eq!(built.origin, expected.origin);
+        assert_eq!(built.iat_window, expected.iat_window);
+        assert_eq!(built.nonces.lifetime(), expected.nonces.lifetime());
+        // Same bucket and keys, so the same nonce.
+        assert_eq!(
+            built.nonces.issue("jkt", now()),
+            expected.nonces.issue("jkt", now())
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn settings_read_from_configuration() {
+        let read: DpopSettings =
+            serde_json::from_str(r#"{"origin": "https://reader.example"}"#).expect("defaults");
+        assert_eq!(read, DpopSettings::new(Url::parse(ORIGIN).expect("origin")));
+
+        let read: DpopSettings = serde_json::from_str(
+            r#"{"origin": "https://reader.example/app/", "iat_window": "1m", "nonce_bucket": "30s"}"#,
+        )
+        .expect("explicit");
+        assert_eq!(read.origin.path(), "/app/");
+        assert_eq!(read.iat_window, Duration::minutes(1));
+        assert_eq!(read.nonce_bucket, Duration::seconds(30));
+
+        for refused in [
+            "{}",
+            r#"{"origin": "not a url"}"#,
+            r#"{"origin": "https://reader.example", "nonce_bucket": "-1m"}"#,
+            r#"{"origin": "https://reader.example", "nonces": "2m"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<DpopSettings>(refused).is_err(),
+                "{refused}"
+            );
+        }
     }
 }

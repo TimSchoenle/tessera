@@ -11,6 +11,14 @@ description = "Session tokens without I/O: pluggable token signing, access-token
 # depend on no host crate, which the host's `tessera-boundary` repo lint enforces.
 publish = false
 
+[features]
+# `Serialize` and `Deserialize` on the settings a deployment configures (`Policy`, `DpopSettings`),
+# with durations written as strings such as `15m`.
+serde = ["url/serde"]
+# `terrace_describe::Describe` on the same types, so terrace-config can render their reference
+# table, JSON Schema and contract. Pulls a git dependency; see the workspace manifest.
+describe = ["serde", "dep:terrace-describe"]
+
 [dependencies]
 # The revocation cache's snapshot: readers load it lock-free on every request, writers swap in
 # a modified copy.
@@ -30,6 +38,7 @@ serde = { workspace = true }
 # Checks a host's claim type against the reserved claim names.
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+terrace-describe = { workspace = true, optional = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 # Normalises a proof's `htu` for comparison (RFC 9449 §4.3).

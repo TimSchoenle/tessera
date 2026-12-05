@@ -393,3 +393,60 @@ fn the_heartbeat_fits_inside_a_short_revocation_lag() {
     assert_eq!(config.heartbeat, FeedConfig::default().heartbeat);
     assert_eq!(config.poll, FeedConfig::default().poll);
 }
+
+#[cfg(feature = "serde")]
+#[test]
+fn config_reads_from_configuration() {
+    let empty: FeedConfig = serde_json::from_str("{}").expect("defaults");
+    assert_eq!(empty, FeedConfig::default());
+
+    let read: FeedConfig =
+        serde_json::from_str(r#"{"heartbeat": "500ms", "poll": "1m"}"#).expect("partial");
+    assert_eq!(read.heartbeat, Duration::from_millis(500));
+    assert_eq!(read.poll, Duration::from_secs(60));
+    assert_eq!(read.reconnect_delay, FeedConfig::default().reconnect_delay);
+
+    let written = serde_json::to_value(read).expect("write");
+    assert_eq!(written["heartbeat"], "500ms");
+    assert_eq!(
+        serde_json::from_value::<FeedConfig>(written).expect("round trip"),
+        read
+    );
+
+    assert!(serde_json::from_str::<FeedConfig>(r#"{"heartbeet": "1s"}"#).is_err());
+    assert!(serde_json::from_str::<FeedConfig>(r#"{"poll": 30}"#).is_err());
+}
+
+#[cfg(feature = "describe")]
+#[test]
+fn config_describes_every_key_it_reads() {
+    use terrace_describe::{Description, Node, Reload};
+
+    let description = Description::of::<FeedConfig>();
+    let [Node::Reload(Reload::Restart, inner)] = description.nodes.as_slice() else {
+        panic!("not one restart scope: {description:?}");
+    };
+    let [Node::DenyUnknownFields, keys @ ..] = inner.nodes.as_slice() else {
+        panic!("unknown fields are not refused: {inner:?}");
+    };
+    let mut described: Vec<&str> = keys
+        .iter()
+        .map(|node| match node {
+            Node::Field(field) => {
+                assert!(!field.required, "`{}` is required", field.name);
+                assert!(!field.docs.is_empty(), "`{}` is undocumented", field.name);
+                field.name.as_str()
+            }
+            other => panic!("not a key: {other:?}"),
+        })
+        .collect();
+    described.sort_unstable();
+    let serde_json::Value::Object(written) =
+        serde_json::to_value(FeedConfig::default()).expect("write")
+    else {
+        panic!("not an object");
+    };
+    let mut read: Vec<&str> = written.keys().map(String::as_str).collect();
+    read.sort_unstable();
+    assert_eq!(described, read);
+}

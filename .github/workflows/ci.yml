@@ -82,6 +82,7 @@ jobs:
       # root `rust-toolchain.toml` applies: `fuzz/` pins a nightly without rustfmt.
       - run: cargo fmt --all --check --manifest-path fuzz/Cargo.toml
       - run: cargo fmt --all --check --manifest-path bench/Cargo.toml
+      - run: cargo fmt --all --check --manifest-path examples/terrace/Cargo.toml
 
   clippy:
     name: clippy (${{ matrix.name }})
@@ -101,6 +102,8 @@ jobs:
             args: --workspace --all-targets --features integration
           - name: keys software
             args: -p tessera-keys --all-targets --features software
+          - name: config (serde, describe)
+            args: -p tessera-core -p tessera-feed --all-targets --features tessera-core/describe,tessera-feed/describe
           - name: keys web (wasm32)
             args: -p tessera-keys -p tessera-client --all-targets --features tessera-keys/web --target wasm32-unknown-unknown
     steps:
@@ -191,9 +194,13 @@ jobs:
       matrix:
         args:
           - -p tessera-core
+          - -p tessera-core --features serde
+          - -p tessera-core --features describe
           - -p tessera-tower
           - -p tessera-axum
           - -p tessera-feed
+          - -p tessera-feed --features serde
+          - -p tessera-feed --features describe
           - -p tessera-memory
           - -p tessera-pg
           - -p tessera-sqlite
@@ -232,6 +239,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: cargo doc --workspace --no-deps
       - run: cargo doc -p tessera-keys --no-deps --features software,windows-cng
+      - run: cargo doc -p tessera-core -p tessera-feed --no-deps --features tessera-core/describe,tessera-feed/describe
       - run: cargo test --doc --workspace
 
   # Recompiles every `query!` against a migrated database and fails if a `.sqlx` cache is stale.
@@ -406,6 +414,44 @@ jobs:
           components: clippy
       - run: cargo clippy -p tessera-keys --features windows-cng --all-targets -- -D warnings
       - run: cargo test -p tessera-keys --features windows-cng
+
+  # The optional configuration support: the `serde` and `describe` tests in core and feed, which
+  # the default `test` job compiles out, and `examples/terrace/`, a workspace of its own that
+  # loads the settings through terrace-config's real layers and renders their schema.
+  config:
+    name: config
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          components: clippy
+      - run: cargo test --locked -p tessera-core -p tessera-feed --features tessera-core/describe,tessera-feed/describe
+      - name: Test the example
+        working-directory: examples/terrace
+        run: cargo test --locked
+      - name: Lint the example
+        working-directory: examples/terrace
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # The rendering itself, so a key terrace-config refuses fails here rather than in a service.
+      - name: Render the schema
+        working-directory: examples/terrace
+        run: |
+          set -euo pipefail
+          for format in markdown toml json-schema; do
+            cargo run --locked --quiet --bin schema -- --format "$format" > /dev/null
+          done
 
   # `fuzz/` is a workspace of its own on a nightly toolchain, so none of the jobs above touch it.
   #
@@ -596,6 +642,7 @@ jobs:
         browser,
         windows-keys,
         consumer-smoke-test,
+        config,
         fuzz,
         bench,
       ]
