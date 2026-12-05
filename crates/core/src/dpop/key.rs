@@ -218,6 +218,36 @@ mod tests {
         assert_eq!(key_ed().thumbprint(), key_ed().thumbprint());
     }
 
+    /// A point with `y + p` written instead of `y` decodes to the same point; refused, or one key
+    /// would have two thumbprints.
+    #[test]
+    fn a_non_canonical_ed25519_encoding_has_no_thumbprint() {
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        // p = 2^255 - 19, little-endian. For y < 19, y + p still fits in 255 bits.
+        let mut modulus = [0xff_u8; 32];
+        modulus[0] = 0xed;
+        modulus[31] = 0x7f;
+        let jwk = |bytes: &[u8; 32]| -> Jwk {
+            serde_json::from_value(serde_json::json!({
+                "kty": "OKP", "crv": "Ed25519", "x": engine.encode(bytes)
+            }))
+            .expect("jwk")
+        };
+        let mut found = false;
+        for y in 2_u8..19 {
+            let mut canonical = [0_u8; 32];
+            canonical[0] = y;
+            if thumbprint(&jwk(&canonical)).is_err() {
+                continue;
+            }
+            let mut offset = modulus;
+            offset[0] = modulus[0] + y;
+            assert_eq!(thumbprint(&jwk(&offset)), Err(DpopError::Key), "y = {y}");
+            found = true;
+        }
+        assert!(found, "some y below 19 is a usable point");
+    }
+
     #[test]
     fn a_small_order_ed25519_key_has_no_thumbprint() {
         let jwk: Jwk = serde_json::from_str(

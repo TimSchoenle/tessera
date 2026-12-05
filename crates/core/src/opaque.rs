@@ -129,10 +129,22 @@ impl Scheme {
 ///
 /// A stored digest cannot be converted, because the raw handle is gone. Instead, move the old
 /// scheme to `previous` and set the new one as `current`: handles stored under either are found,
-/// and each refresh stores its successor under the new one. Once no handle digested under the
-/// old scheme can still be live (the session policy's idle limit, for refresh tokens), drop
-/// `previous`. Handles still stored under a dropped scheme are no longer found, which signs
-/// those sessions out.
+/// and each refresh stores its successor under the new one.
+///
+/// A handle still stored under a dropped scheme is no longer found: presenting it is
+/// [`NoSession`](crate::SessionError::NoSession), and nothing else happens. That has two
+/// consequences, so choose when to drop `previous` with both in mind:
+///
+/// - A refresh token not refreshed since the switch can no longer refresh, but its session is
+///   **not** ended: its access tokens stay valid until they expire, and bringing the scheme back
+///   would make the refresh token work again. End such sessions explicitly if they must end.
+/// - A token rotated before the switch is no longer recognised when replayed, so its replay no
+///   longer ends the session as reuse. Reuse detection for those tokens lasts only while
+///   `previous` is kept.
+///
+/// Keeping `previous` for the session policy's idle limit is the minimum for the first; keeping
+/// it for the absolute lifetime preserves reuse detection for every session that predates the
+/// switch.
 ///
 /// The same steps move from SHA-256 to a key (`previous: Some(HandleScheme::Sha256)`), from one
 /// key to the next, or back to SHA-256. While SHA-256 is the previous scheme, a planted SHA-256

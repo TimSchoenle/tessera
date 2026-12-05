@@ -675,7 +675,7 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
 /// # Panics
 /// When the backend breaks the contract.
 pub async fn switching_the_handle_digest_keeps_sessions_until_the_old_scheme_is_dropped<
-    S: Store + Clone,
+    S: Store,
     I: Inspect<S>,
 >(
     store: S,
@@ -686,7 +686,7 @@ pub async fn switching_the_handle_digest_keeps_sessions_until_the_old_scheme_is_
             b"testkit handle key, 32 bytes ...".to_vec(),
         ))
     };
-    let plain = sessions(store.clone());
+    let plain = sessions(store);
     let migrated = plain
         .start(&reader(), None, None, t0())
         .await
@@ -696,7 +696,7 @@ pub async fn switching_the_handle_digest_keeps_sessions_until_the_old_scheme_is_
         .await
         .expect("start");
 
-    let migrating = sessions(store.clone())
+    let migrating = plain
         .with_handle_hasher(HandleHasher::new(key(), Some(HandleScheme::Sha256)).expect("hasher"));
     let next = migrating
         .refresh(&migrated.refresh, None, t0() + Duration::minutes(1))
@@ -704,7 +704,7 @@ pub async fn switching_the_handle_digest_keeps_sessions_until_the_old_scheme_is_
         .expect("a token stored under the previous scheme is still found");
     assert_eq!(next.session, migrated.session);
 
-    let keyed = sessions(store).with_handle_hasher(HandleHasher::new(key(), None).expect("hasher"));
+    let keyed = migrating.with_handle_hasher(HandleHasher::new(key(), None).expect("hasher"));
     keyed
         .refresh(&next.refresh, None, t0() + Duration::minutes(2))
         .await
