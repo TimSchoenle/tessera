@@ -97,3 +97,5 @@ skip = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# terrace-describe (the optional `describe` feature) is distributed from this repository by tag.
+allow-git = ["https://github.com/TimSchoenle/terrace-config"]

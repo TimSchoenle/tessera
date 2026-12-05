@@ -11,6 +11,14 @@ description = "Session tokens without I/O: pluggable token signing, access-token
 # depend on no host crate, which the host's `tessera-boundary` repo lint enforces.
 publish = false
 
+[features]
+# `Serialize` and `Deserialize` on the settings a deployment configures (`Policy`, `DpopSettings`),
+# with durations written as strings such as `15m`.
+serde = ["url/serde"]
+# `terrace_describe::Describe` on the same types, so terrace-config can render their reference
+# table, JSON Schema and contract. Pulls a git dependency; see the workspace manifest.
+describe = ["serde", "dep:terrace-describe"]
+
 [dependencies]
 # The revocation cache's snapshot: readers load it lock-free on every request, writers swap in
 # a modified copy.
@@ -33,6 +41,7 @@ sha2 = { workspace = true }
 # Constant-time comparison of a proof's `ath` and key thumbprint. Already in the build through
 # `ed25519-dalek`, `hmac` and `p256`.
 subtle = { workspace = true }
+terrace-describe = { workspace = true, optional = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 # Normalises a proof's `htu` for comparison (RFC 9449 §4.3).
@@ -42,6 +51,8 @@ uuid = { workspace = true }
 [dev-dependencies]
 # `block_on` for the async tests, so the crate needs no runtime to test itself.
 futures-executor = { workspace = true }
+# Holds `duration`'s published pattern to the parser it describes.
+regex = { workspace = true }
 
 [lints]
 workspace = true
