@@ -52,6 +52,7 @@ jobs:
       bench: ${{ steps.paths.outputs.bench }}
       fmt: ${{ steps.paths.outputs.fmt }}
       config: ${{ steps.paths.outputs.config }}
+      release: ${{ steps.release.outputs.release }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -62,17 +63,44 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # A release-please pull request only bumps the version and writes the changelog, and every
+      # suite below already ran on the commits being released, so it selects none of them; only
+      # `consumer smoke test` runs, building the crates by git URL at the new version. Decided
+      # once, here: a `release-please--` branch of this repository (a fork cannot claim the name),
+      # opened by the release App. Skipped jobs pass `ci`, so the pull request stays mergeable.
+      - name: release pull request
+        id: release
+        env:
+          # automatic-release-manager[bot], the GitHub App that opens the release-please pull
+          # requests. Its user id, not its login: an id cannot be taken over by renaming.
+          RELEASE_BOT_USER_ID: "248313786"
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && [[ "$HEAD_REF" == release-please--* ]] \
+            && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] \
+            && [ "$AUTHOR_ID" = "$RELEASE_BOT_USER_ID" ]; then
+            release=true
+            echo "::notice::release-please pull request: suites skipped"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
       # Each output names a set of jobs; see the `if:` of each job for which. A path no pattern
       # matches (docs, README, other workflows) runs none of them.
       - name: changed paths
         id: paths
         env:
           EVENT: ${{ github.event_name }}
+          RELEASE: ${{ steps.release.outputs.release }}
         run: |
           set -euo pipefail
           areas=(rust deny sqlx keys fuzz bench fmt config)
           declare -A hit
-          if [ "$EVENT" != "pull_request" ]; then
+          if [ "$RELEASE" = "true" ]; then
+            : # every area stays false
+          elif [ "$EVENT" != "pull_request" ]; then
             for area in "${areas[@]}"; do hit[$area]=true; done
           else
             changed="$(git diff --name-only HEAD^1 HEAD)"
@@ -681,7 +709,7 @@ jobs:
   consumer-smoke-test:
     name: consumer smoke test
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
