@@ -197,6 +197,9 @@ mod generated {
             "OKP",
             "P-256",
             "P-384",
+            "Ed25519",
+            // The Ed25519 identity point: canonical, valid, and of small order.
+            "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "sig",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "QPAkMX_U7VNDDV7ipqRTG2GughezQa2LMeBmNH5jggA",
@@ -247,13 +250,13 @@ mod generated {
             "100000",
         ];
         lines(rng, 6, |rng| match rng.below(16) {
-            0 => format!("k:={}", rng.below(2)),
-            1 => format!("j:={}", rng.below(2)),
+            0 => format!("k:={}", rng.below(3)),
+            1 => format!("j:={}", rng.below(3)),
             2 => format!("m:={}", rng.pick(METHODS)),
             3 => format!("p:={}", rng.pick(PATHS)),
             4 => format!("o:={}", rng.pick(ORIGINS)),
             5 => format!("t:={}", rng.pick(&["tok", "token-value", "", "a.b.c"])),
-            6 => format!("b:={}", rng.pick(&["0", "1", "x", ""])),
+            6 => format!("b:={}", rng.pick(&["0", "1", "2", "x", ""])),
             7 => format!("s:={}", rng.pick(CLOCKS)),
             8 => format!("n:={}", rng.pick(NONCES)),
             9 => format!("h:{}={}", rng.pick(HEADER), rng.pick(HEADER_VALUES)),
@@ -334,7 +337,7 @@ mod generated {
             rng.pick(&["none", "0", "1"])
         )];
         for _ in 0..rng.below(24) {
-            out.push(match rng.below(14) {
+            out.push(match rng.below(16) {
                 0 | 1 => format!("start:{}={}", rng.below(4), rng.pick(&["none", "0", "1"])),
                 2..=6 => format!(
                     "refresh:{}={}",
@@ -345,6 +348,8 @@ mod generated {
                 8 => format!("endall:{}=", rng.below(4)),
                 9 => "forge:=".to_owned(),
                 10 if rng.chance(8) => "refuse:=".to_owned(),
+                11 => format!("rekey:={}", rng.pick(&["plain", "0", "1", "x"])),
+                12 if rng.chance(2) => "unkey:=".to_owned(),
                 _ => format!("wait:={}", rng.pick(WAITS)),
             });
         }

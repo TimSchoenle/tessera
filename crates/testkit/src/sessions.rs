@@ -7,9 +7,9 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use tessera_core::{
-    AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, Host, HostReason, Minted,
-    Policy, Rotation, SessionError, Sessions, Standing, Store, Subject, TokenKeys, TokenProfile,
-    Verified, generate_signing_key, verify,
+    AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, HandleHasher, HandleScheme,
+    Host, HostReason, Minted, Policy, Rotation, SessionError, Sessions, Standing, Store, Subject,
+    TokenKeys, TokenProfile, Verified, generate_signing_key, verify,
 };
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -665,6 +665,59 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
         ),
         Ok(Verified::Current(_))
     ));
+}
+
+/// Switching how refresh tokens are digested keeps sessions alive while the old scheme is looked up.
+///
+/// Each successor is stored under the new scheme, and only what is still stored under a dropped
+/// scheme is signed out.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn switching_the_handle_digest_keeps_sessions_until_the_old_scheme_is_dropped<
+    S: Store,
+    I: Inspect<S>,
+>(
+    store: S,
+    _inspect: I,
+) {
+    let key = || {
+        HandleScheme::Hmac(SecretSlice::from(
+            b"testkit handle key, 32 bytes ...".to_vec(),
+        ))
+    };
+    let plain = sessions(store);
+    let migrated = plain
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let stale = plain
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+
+    let migrating = plain
+        .with_handle_hasher(HandleHasher::new(key(), Some(HandleScheme::Sha256)).expect("hasher"));
+    let next = migrating
+        .refresh(&migrated.refresh, None, t0() + Duration::minutes(1))
+        .await
+        .expect("a token stored under the previous scheme is still found");
+    assert_eq!(next.session, migrated.session);
+
+    let keyed = migrating.with_handle_hasher(HandleHasher::new(key(), None).expect("hasher"));
+    keyed
+        .refresh(&next.refresh, None, t0() + Duration::minutes(2))
+        .await
+        .expect("the successor was stored under the new scheme");
+    assert!(
+        matches!(
+            keyed
+                .refresh(&stale.refresh, None, t0() + Duration::minutes(2))
+                .await,
+            Err(SessionError::NoSession)
+        ),
+        "a token stored under a dropped scheme is not found"
+    );
 }
 
 /// Ending sessions in a host transaction runs the credential hook in that transaction, and owes

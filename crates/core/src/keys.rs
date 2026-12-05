@@ -6,33 +6,34 @@ use secrecy::{ExposeSecret as _, SecretSlice};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 
-/// Why the nonce keys could not be built.
+/// Why a set of MAC keys (the nonce keys, or the keys opaque handles are digested with) could
+/// not be built.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum KeyError {
     /// A key is empty.
-    #[error("a nonce key is empty")]
+    #[error("a MAC key is empty")]
     Empty,
     /// A key is shorter than [`MIN_KEY_BYTES`]: an HMAC-SHA-256 key needs 256 bits to give the
     /// MAC its full strength (RFC 2104 §3).
-    #[error("a nonce key is shorter than {MIN_KEY_BYTES} bytes")]
+    #[error("a MAC key is shorter than {MIN_KEY_BYTES} bytes")]
     TooShort,
     /// The previous key is the current one, which would make a rotation a no-op.
-    #[error("the previous nonce key equals the current one")]
+    #[error("the previous MAC key equals the current one")]
     Repeated,
 }
 
-/// The shortest nonce key accepted, in bytes.
+/// The shortest MAC key accepted, in bytes.
 pub const MIN_KEY_BYTES: usize = 32;
 
-/// A key and the id tokens name it by.
+/// A MAC key and an id that tells two keys apart without exposing either.
 #[derive(Debug)]
-struct Key {
-    id: String,
-    secret: SecretSlice<u8>,
+pub(crate) struct Key {
+    pub(crate) id: String,
+    pub(crate) secret: SecretSlice<u8>,
 }
 
 impl Key {
-    fn new(secret: SecretSlice<u8>) -> Result<Self, KeyError> {
+    pub(crate) fn new(secret: SecretSlice<u8>) -> Result<Self, KeyError> {
         let length = secret.expose_secret().len();
         if length == 0 {
             return Err(KeyError::Empty);

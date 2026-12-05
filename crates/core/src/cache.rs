@@ -9,6 +9,7 @@
 use crate::policy::Policy;
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -74,24 +75,61 @@ struct Marker<T> {
     evict_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone)]
-struct Snapshot {
+/// One set of markers.
+#[derive(Debug, Clone, Default)]
+struct Markers {
     floors: HashMap<Box<str>, Marker<i64>>,
     ended: HashMap<Uuid, Marker<()>>,
+}
+
+impl Markers {
+    fn len(&self) -> usize {
+        self.floors.len() + self.ended.len()
+    }
+}
+
+/// The markers as one value readers load whole.
+///
+/// Split in two so a write does not copy every marker: `base` is shared between snapshots and
+/// never changed, and `delta` holds what changed since `base` was built. A delta entry for a key
+/// starts from `base`'s entry, so where both hold one the delta's is the whole truth. Once the
+/// delta outgrows [`Snapshot::compact_threshold`] it is folded into a new base, which costs one
+/// full copy per that many writes: a write is amortised O(√n) rather than O(n).
+#[derive(Debug, Clone)]
+struct Snapshot {
+    base: Arc<Markers>,
+    delta: Markers,
+    /// Delta entries with no counterpart in `base`, so [`Self::len`] counts each key once.
+    fresh: usize,
     health: Health,
 }
 
 impl Snapshot {
     fn degraded(since: OffsetDateTime) -> Self {
         Self {
-            floors: HashMap::new(),
-            ended: HashMap::new(),
+            base: Arc::default(),
+            delta: Markers::default(),
+            fresh: 0,
             health: Health::Degraded { since },
         }
     }
 
     fn len(&self) -> usize {
-        self.floors.len() + self.ended.len()
+        self.base.len() + self.fresh
+    }
+
+    fn floor(&self, subject: &str) -> Option<&Marker<i64>> {
+        self.delta
+            .floors
+            .get(subject)
+            .or_else(|| self.base.floors.get(subject))
+    }
+
+    fn ended(&self, session: &Uuid) -> Option<&Marker<()>> {
+        self.delta
+            .ended
+            .get(session)
+            .or_else(|| self.base.ended.get(session))
     }
 
     fn record(&mut self, event: Event, policy: &Policy) {
@@ -108,30 +146,71 @@ impl Snapshot {
                 // Kept by maximum like a floor: a duplicate end delivered late (a reload's exact
                 // time after a hint's rounded one) must not shorten the marker.
                 let evict_at = at.saturating_add(window);
-                self.ended
-                    .entry(session)
-                    .and_modify(|marker| marker.evict_at = marker.evict_at.max(evict_at))
-                    .or_insert(Marker {
-                        value: (),
-                        evict_at,
-                    });
+                if let Some(marker) = self.delta.ended.get_mut(&session) {
+                    marker.evict_at = marker.evict_at.max(evict_at);
+                    return;
+                }
+                let evict_at = if let Some(held) = self.base.ended.get(&session) {
+                    held.evict_at.max(evict_at)
+                } else {
+                    self.fresh += 1;
+                    evict_at
+                };
+                let marker = Marker {
+                    value: (),
+                    evict_at,
+                };
+                self.delta.ended.insert(session, marker);
             }
         }
     }
 
     /// Merges by maximum, so a duplicate or reordered notification never lowers a floor.
     fn raise(&mut self, subject: String, epoch: i64, evict_at: OffsetDateTime) {
+        let (base, fresh) = (&self.base, &mut self.fresh);
         let marker = self
+            .delta
             .floors
             .entry(subject.into_boxed_str())
-            .or_insert(Marker {
-                value: epoch,
-                evict_at,
+            .or_insert_with_key(|subject| {
+                if let Some(held) = base.floors.get(subject) {
+                    *held
+                } else {
+                    *fresh += 1;
+                    Marker {
+                        value: epoch,
+                        evict_at,
+                    }
+                }
             });
         if epoch >= marker.value {
             marker.value = epoch;
             marker.evict_at = marker.evict_at.max(evict_at);
         }
+    }
+
+    /// How large the delta may grow before it is folded into the base: the square root of the
+    /// base, which balances copying the delta on every write against copying the base on each
+    /// fold, with a floor so a small cache does not fold on every write.
+    fn compact_threshold(&self) -> usize {
+        self.base.len().isqrt().max(64)
+    }
+
+    /// Folds the delta into a new base once it has outgrown [`Self::compact_threshold`].
+    fn compact_if_large(&mut self) {
+        if self.delta.len() > self.compact_threshold() {
+            self.compact();
+        }
+    }
+
+    fn compact(&mut self) {
+        let mut base = Markers::clone(&self.base);
+        let delta = std::mem::take(&mut self.delta);
+        // A delta entry already includes its base entry, so it replaces it outright.
+        base.floors.extend(delta.floors);
+        base.ended.extend(delta.ended);
+        self.base = Arc::new(base);
+        self.fresh = 0;
     }
 
     fn enforce_cap(&mut self, policy: &Policy, now: OffsetDateTime) {
@@ -141,7 +220,8 @@ impl Snapshot {
     }
 }
 
-/// The per-instance cache. Reads are lock-free; each write swaps in a modified copy.
+/// The per-instance cache. Reads are lock-free; each write swaps in a modified copy of the
+/// recent changes, sharing the bulk of the markers with the snapshot it replaces.
 pub struct RevocationCache {
     policy: Policy,
     snapshot: ArcSwap<Snapshot>,
@@ -171,13 +251,12 @@ impl RevocationCache {
             return Verdict::Degraded;
         }
         if snapshot
-            .ended
-            .get(&session)
+            .ended(&session)
             .is_some_and(|marker| marker.evict_at > now)
         {
             return Verdict::SessionEnded;
         }
-        match snapshot.floors.get(subject) {
+        match snapshot.floor(subject) {
             Some(marker) if marker.evict_at > now && marker.value > epoch => Verdict::Stale,
             _ => Verdict::Current,
         }
@@ -199,6 +278,7 @@ impl RevocationCache {
             for event in &events {
                 next.record(event.clone(), &self.policy);
             }
+            next.compact_if_large();
             next.enforce_cap(&self.policy, now);
             next
         });
@@ -209,6 +289,7 @@ impl RevocationCache {
         self.snapshot.rcu(|current| {
             let mut next = Snapshot::clone(current);
             next.record(event.clone(), &self.policy);
+            next.compact_if_large();
             next.enforce_cap(&self.policy, now);
             next
         });
@@ -230,9 +311,12 @@ impl RevocationCache {
     /// Drops markers whose window has passed.
     pub fn sweep(&self, now: OffsetDateTime) {
         self.snapshot.rcu(|current| {
+            // A full pass either way, so it folds the delta in as it goes.
             let mut next = Snapshot::clone(current);
-            next.floors.retain(|_, marker| marker.evict_at > now);
-            next.ended.retain(|_, marker| marker.evict_at > now);
+            next.compact();
+            let base = Arc::make_mut(&mut next.base);
+            base.floors.retain(|_, marker| marker.evict_at > now);
+            base.ended.retain(|_, marker| marker.evict_at > now);
             next
         });
     }
@@ -420,5 +504,37 @@ mod tests {
         cache.apply(&epoch("b", 1), t0());
         assert_eq!(cache.health(), Health::Degraded { since: t0() });
         assert_eq!(cache.verdict("c", Uuid::nil(), 1, t0()), Verdict::Degraded);
+    }
+
+    /// A write copies only the recent changes and folds them into the shared markers once they
+    /// grow: across that fold, a floor still merges by maximum, an ended session stays ended,
+    /// and a key held in both halves counts once.
+    #[test]
+    fn markers_survive_folding_the_recent_changes_into_the_shared_ones() {
+        let cache = RevocationCache::new(policy(10_000), t0());
+        cache.load((0..500).map(|i| epoch(&format!("u{i}"), 5)), t0());
+        assert_eq!(cache.len(), 500);
+        let session = Uuid::now_v7();
+        cache.apply(&Event::SessionEnded { session, at: t0() }, t0());
+        // Below the held floor: ignored, and no new key.
+        cache.apply(&epoch("u0", 3), t0());
+        assert_eq!(cache.len(), 501);
+        // Enough writes to fold the recent changes in more than once.
+        for i in 0..300 {
+            cache.apply(&epoch(&format!("u{i}"), 7), t0());
+            cache.apply(&epoch(&format!("new{i}"), 2), t0());
+        }
+        assert_eq!(cache.len(), 801);
+        assert_eq!(cache.verdict("u0", Uuid::nil(), 6, t0()), Verdict::Stale);
+        assert_eq!(cache.verdict("u0", Uuid::nil(), 7, t0()), Verdict::Current);
+        assert_eq!(cache.verdict("u499", Uuid::nil(), 4, t0()), Verdict::Stale);
+        assert_eq!(
+            cache.verdict("u499", Uuid::nil(), 5, t0()),
+            Verdict::Current
+        );
+        assert_eq!(cache.verdict("new7", Uuid::nil(), 1, t0()), Verdict::Stale);
+        assert_eq!(cache.verdict("x", session, 9, t0()), Verdict::SessionEnded);
+        cache.sweep(t0() + policy(10_000).marker_window());
+        assert!(cache.is_empty());
     }
 }

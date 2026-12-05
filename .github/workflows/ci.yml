@@ -23,8 +23,16 @@ env:
   SQLX_CLI_VERSION: 0.9.1
 
 jobs:
-  # Each pull request in a stack runs this workflow, so one push near the bottom re-runs it once
-  # per pull request above. The expensive tier (coverage, the feature sets, msrv) runs only where
+  # Decides which jobs this event needs, in two independent ways.
+  #
+  # Paths: a pull request runs only the jobs whose inputs it changed, read from the diff between
+  # the merge commit GitHub checks out and its first parent, the current base. A change to the
+  # shared inputs (root manifests, lockfile, toolchain, lint and cargo config, this workflow) runs
+  # everything, and so does every push to main and every manual run. The `ci` job treats a
+  # skipped job as passed.
+  #
+  # Stacks: each pull request in a stack runs this workflow, so one push near the bottom re-runs
+  # it once per pull request above. The expensive tier (coverage, the feature sets, msrv) runs only where
   # its verdict decides something: on the lowest unmerged pull request, which merges next, and on
   # the top one, which carries the whole change. Safe only because a stack merges bottom-up and
   # each merge rebases the next, re-running this with the full tier.
@@ -32,14 +40,72 @@ jobs:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       heavy: ${{ steps.stack.outputs.heavy }}
+      rust: ${{ steps.paths.outputs.rust }}
+      deny: ${{ steps.paths.outputs.deny }}
+      sqlx: ${{ steps.paths.outputs.sqlx }}
+      keys: ${{ steps.paths.outputs.keys }}
+      fuzz: ${{ steps.paths.outputs.fuzz }}
+      bench: ${{ steps.paths.outputs.bench }}
+      fmt: ${{ steps.paths.outputs.fmt }}
+      config: ${{ steps.paths.outputs.config }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # Each output names a set of jobs; see the `if:` of each job for which. A path no pattern
+      # matches (docs, README, other workflows) runs none of them.
+      - name: changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          areas=(rust deny sqlx keys fuzz bench fmt config)
+          declare -A hit
+          if [ "$EVENT" != "pull_request" ]; then
+            for area in "${areas[@]}"; do hit[$area]=true; done
+          else
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              case "$path" in
+                Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml | .cargo/* | .github/workflows/ci.yml)
+                  for area in "${areas[@]}"; do hit[$area]=true; done ;;
+                deny.toml)
+                  hit[deny]=true ;;
+                crates/*)
+                  hit[rust]=true; hit[fuzz]=true; hit[bench]=true; hit[fmt]=true
+                  case "$path" in
+                    crates/*/Cargo.toml) hit[deny]=true ;;
+                  esac
+                  case "$path" in
+                    crates/pg/* | crates/sqlite/*) hit[sqlx]=true ;;
+                    crates/keys/* | crates/client/*) hit[keys]=true ;;
+                    crates/core/* | crates/feed/*) hit[config]=true ;;
+                  esac ;;
+                fuzz/*)
+                  hit[fuzz]=true; hit[fmt]=true ;;
+                bench/*)
+                  hit[bench]=true; hit[fmt]=true ;;
+                examples/terrace/*)
+                  hit[config]=true; hit[fmt]=true ;;
+              esac
+            done <<< "$changed"
+            printf '%s\n' "$changed" | sed 's/^/changed: /'
+          fi
+          for area in "${areas[@]}"; do
+            echo "$area=${hit[$area]:-false}" | tee -a "$GITHUB_OUTPUT"
+          done
       - name: stack tier
         id: stack
         env:
@@ -62,6 +128,8 @@ jobs:
 
   fmt:
     name: fmt
+    needs: changes
+    if: needs.changes.outputs.fmt == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -86,6 +154,8 @@ jobs:
 
   clippy:
     name: clippy (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -118,6 +188,8 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -140,6 +212,8 @@ jobs:
   # shared `tessera-testkit` contract suite.
   integration:
     name: integration
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -160,7 +234,7 @@ jobs:
   coverage:
     name: coverage
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -184,7 +258,7 @@ jobs:
   features:
     name: features (${{ matrix.args }})
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -222,6 +296,8 @@ jobs:
 
   doc:
     name: doc
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -246,6 +322,8 @@ jobs:
   # Every other job only consumes the caches offline, so this is what keeps the SQL verified.
   sqlx:
     name: sqlx offline cache
+    needs: changes
+    if: needs.changes.outputs.sqlx == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -300,6 +378,8 @@ jobs:
 
   deny:
     name: deny
+    needs: changes
+    if: needs.changes.outputs.deny == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -320,7 +400,7 @@ jobs:
   msrv:
     name: msrv
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -351,6 +431,8 @@ jobs:
   # Chrome and Firefox. No hosted runner drives Safari headless.
   browser:
     name: browser (Chrome + Firefox)
+    needs: changes
+    if: needs.changes.outputs.keys == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -397,6 +479,8 @@ jobs:
   # have no TPM, so this exercises the software key storage provider; the TPM case skips itself.
   windows-keys:
     name: windows-keys (CNG)
+    needs: changes
+    if: needs.changes.outputs.keys == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -421,7 +505,7 @@ jobs:
   config:
     name: config
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.config == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -462,7 +546,7 @@ jobs:
   fuzz:
     name: fuzz
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.fuzz == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -518,7 +602,7 @@ jobs:
   bench:
     name: bench (instructions)
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.bench == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -596,6 +680,8 @@ jobs:
   # The crates resolve as a consumer will take them: a git dependency, outside this workspace.
   consumer-smoke-test:
     name: consumer smoke test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

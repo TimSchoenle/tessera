@@ -144,9 +144,15 @@ const PROOF_KEYS: [&str; 2] = [
     "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgI+nMdASBt/qh+DPwkRD9S2zDJRMko5bD/BtRTYBj2M2hRANCAAT4JfO4CO+M8YYAYyGvSKEUFRcPu12k9231m8x8VwcNTiO6Yaaeuu8t3ZJbeTnQEk6Y+31P9l31V0XS12ekHU7J",
 ];
 
-/// A fixed P-256 proof key: what signs, the public JWK it embeds, and its RFC 7638 thumbprint.
+/// The seed of the fixed Ed25519 proof key.
+const ED25519_PROOF_SEED: u8 = 0x33;
+
+/// A fixed proof key: what signs, the public JWK it embeds, and its RFC 7638 thumbprint.
 pub struct ProofKey {
-    /// Signs proofs (ES256 is deterministic here, RFC 6979, so an input reproduces exactly).
+    /// `ES256` for a P-256 key, `EdDSA` for the Ed25519 one.
+    pub algorithm: Algorithm,
+    /// Signs proofs (both algorithms are deterministic here, ES256 by RFC 6979, so an input
+    /// reproduces exactly).
     pub encoding: EncodingKey,
     /// The public JWK, as a JSON object.
     pub jwk: serde_json::Value,
@@ -154,24 +160,37 @@ pub struct ProofKey {
     pub jkt: String,
 }
 
-/// Proof key `index` (0 or 1).
+/// How many fixed proof keys there are.
+pub const PROOF_KEY_COUNT: usize = 3;
+
+/// Proof key `index` (mod [`PROOF_KEY_COUNT`]): 0 and 1 are P-256, 2 is Ed25519.
 ///
 /// # Panics
 /// If a fixed key does not load, which would be a harness bug.
 pub fn proof_key(index: usize) -> &'static ProofKey {
-    static KEYS: OnceLock<[ProofKey; 2]> = OnceLock::new();
+    static KEYS: OnceLock<[ProofKey; PROOF_KEY_COUNT]> = OnceLock::new();
     &KEYS.get_or_init(|| {
-        PROOF_KEYS.map(|der| {
+        let load = |encoding: EncodingKey, algorithm| {
+            let jwk = Jwk::from_encoding_key(&encoding, algorithm).expect("public JWK");
+            let jkt = tessera_core::dpop::thumbprint(&jwk).expect("thumbprint");
+            let jwk = serde_json::to_value(&jwk).expect("JWK serialises");
+            ProofKey {
+                algorithm,
+                encoding,
+                jwk,
+                jkt,
+            }
+        };
+        let [a, b] = PROOF_KEYS.map(|der| {
             let der = base64::engine::general_purpose::STANDARD
                 .decode(der)
                 .expect("fixed key decodes");
-            let encoding = EncodingKey::from_ec_der(&der);
-            let jwk = Jwk::from_encoding_key(&encoding, Algorithm::ES256).expect("public JWK");
-            let jkt = tessera_core::dpop::thumbprint(&jwk).expect("thumbprint");
-            let jwk = serde_json::to_value(&jwk).expect("JWK serialises");
-            ProofKey { encoding, jwk, jkt }
-        })
-    })[index % 2]
+            load(EncodingKey::from_ec_der(&der), Algorithm::ES256)
+        });
+        let mut der = PKCS8_ED25519_PREFIX.to_vec();
+        der.extend_from_slice(&[ED25519_PROOF_SEED; 32]);
+        [a, b, load(EncodingKey::from_ed_der(&der), Algorithm::EdDSA)]
+    })[index % PROOF_KEY_COUNT]
 }
 
 /// The RFC 8410 PKCS#8 prefix of an Ed25519 private key; the 32-byte seed follows it.

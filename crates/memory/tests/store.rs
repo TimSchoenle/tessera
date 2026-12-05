@@ -104,3 +104,155 @@ async fn replays_at_a_sweep_boundary_do_not_sweep_every_time() {
         "a replay swept the map"
     );
 }
+
+/// Ids of the rows [`seed`] commits.
+struct Seeded {
+    /// A session of the subject `gone`, holding the token `h-first`.
+    old: uuid::Uuid,
+    /// A session of the subject `stays`, holding the token `h-other`.
+    kept: uuid::Uuid,
+}
+
+fn new_session(id: uuid::Uuid, subject: &str) -> tessera_core::NewSession<'_> {
+    let now = time::OffsetDateTime::now_utc();
+    tessera_core::NewSession {
+        id,
+        subject,
+        jkt: None,
+        device: None,
+        absolute_expires_at: now + time::Duration::hours(1),
+        now,
+    }
+}
+
+fn new_token(session: uuid::Uuid, hash: &str) -> tessera_core::NewToken<'_> {
+    tessera_core::NewToken {
+        id: uuid::Uuid::new_v4(),
+        session,
+        hash,
+        expires_at: time::OffsetDateTime::now_utc() + time::Duration::hours(1),
+    }
+}
+
+async fn seed(store: &MemoryStore) -> Seeded {
+    let seeded = Seeded {
+        old: uuid::Uuid::new_v4(),
+        kept: uuid::Uuid::new_v4(),
+    };
+    let mut tx = store.begin().await.expect("begin");
+    for (id, subject) in [(seeded.old, "gone"), (seeded.kept, "stays")] {
+        store
+            .create_session(&mut tx, &new_session(id, subject))
+            .await
+            .expect("create");
+    }
+    for (session, hash) in [(seeded.old, "h-first"), (seeded.kept, "h-other")] {
+        store
+            .insert_token(&mut tx, &new_token(session, hash))
+            .await
+            .expect("insert");
+    }
+    store.commit(tx).await.expect("commit");
+    seeded
+}
+
+/// A transaction records its changes beside the committed data rather than on a copy of it, so
+/// every operation has to see both: rows committed earlier, rows written in the transaction, and
+/// rows it deleted. Forgetting a subject spans all three.
+#[tokio::test]
+async fn a_transaction_sees_committed_rows_and_its_own_changes_together() {
+    let store = MemoryStore::new();
+    let Seeded { old, .. } = seed(&store).await;
+    let now = time::OffsetDateTime::now_utc();
+    let fresh = uuid::Uuid::new_v4();
+
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .create_session(&mut tx, &new_session(fresh, "gone"))
+        .await
+        .expect("create");
+    store
+        .collapse(&mut tx, &new_token(old, "h-collapsed"), now)
+        .await
+        .expect("collapse");
+    let first = store.find_token(&mut tx, "h-first").await.expect("find");
+    assert!(
+        first.expect("row").state.revoked_at.is_some(),
+        "collapse left a committed token live"
+    );
+    assert_eq!(
+        store.list(&mut tx, "gone", now).await.expect("list").len(),
+        1
+    );
+    assert_eq!(
+        store.live_tokens(old),
+        1,
+        "an uncommitted change was visible"
+    );
+
+    store.forget_subject(&mut tx, "gone");
+    for hash in ["h-first", "h-collapsed"] {
+        let row = store.find_token(&mut tx, hash).await.expect("find");
+        assert!(row.is_none(), "{hash} outlived its subject");
+    }
+    for id in [old, fresh] {
+        assert!(store.session(&mut tx, id).await.expect("session").is_none());
+    }
+    assert!(
+        store
+            .find_token(&mut tx, "h-other")
+            .await
+            .expect("find")
+            .is_some()
+    );
+    assert_eq!(store.epoch(&mut tx, "gone").await.expect("epoch"), i64::MAX);
+}
+
+/// Dropping the transaction leaves the committed rows as they were; committing applies only its
+/// own changes.
+#[tokio::test]
+async fn a_dropped_transaction_leaves_committed_rows_and_a_commit_applies_its_changes() {
+    let store = MemoryStore::new();
+    let Seeded { old, kept } = seed(&store).await;
+    let now = time::OffsetDateTime::now_utc();
+
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .collapse(&mut tx, &new_token(old, "h-collapsed"), now)
+        .await
+        .expect("collapse");
+    store.forget_subject(&mut tx, "gone");
+    drop(tx);
+
+    let mut tx = store.begin().await.expect("begin");
+    let first = store.find_token(&mut tx, "h-first").await.expect("find");
+    assert!(
+        first.expect("row").state.revoked_at.is_none(),
+        "the rollback kept a revocation"
+    );
+    assert!(
+        store
+            .find_token(&mut tx, "h-collapsed")
+            .await
+            .expect("find")
+            .is_none()
+    );
+    assert_eq!(store.epoch(&mut tx, "gone").await.expect("epoch"), 1);
+    store.forget_subject(&mut tx, "gone");
+    store.commit(tx).await.expect("commit");
+
+    assert_eq!(store.live_tokens(old), 0);
+    assert_eq!(store.live_tokens(kept), 1);
+    let mut tx = store.begin().await.expect("begin");
+    assert!(
+        store
+            .find_token(&mut tx, "h-first")
+            .await
+            .expect("find")
+            .is_none()
+    );
+    assert_eq!(
+        store.list(&mut tx, "stays", now).await.expect("list").len(),
+        1
+    );
+}
