@@ -231,7 +231,7 @@ jobs:
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      - uses: TimSchoenle/actions/actions/rust/test@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-rust-test-v2.0.8
+      - uses: TimSchoenle/actions/actions/rust/test@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-rust-test-v2.0.9
         with:
           source_directory: .
           test_arguments: --workspace --locked
@@ -274,7 +274,7 @@ jobs:
         with:
           egress-policy: audit
       - name: Run Coverage
-        uses: TimSchoenle/actions/actions/rust/coverage-codecov@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-rust-coverage-codecov-v2.1.8
+        uses: TimSchoenle/actions/actions/rust/coverage-codecov@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-rust-coverage-codecov-v2.1.9
         with:
           source_directory: .
           test_arguments: --workspace --features integration
@@ -485,7 +485,7 @@ jobs:
           version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: wasm-bindgen@${{ steps.wasm_bindgen.outputs.version }}
       # The runner image ships both browsers and their drivers; the test runner picks the browser
@@ -593,7 +593,7 @@ jobs:
         with:
           toolchain: nightly
           components: clippy, rust-src
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-fuzz
       - name: Replay the corpus
