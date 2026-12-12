@@ -213,12 +213,26 @@ impl<R: Refresher> Keeper<R> {
     ///
     /// Joins a refresh already running, and refreshes nothing when one completed since `seen`
     /// and left a token not yet due: concurrent refusals of one stale token share one refresh.
-    /// A retry is allowed only for a renewal of the session that sent the call: replaying it as
-    /// another sign-in would act for an account that never asked.
+    ///
+    /// A retry is allowed only while a token is held and its session key is known and equal to
+    /// `sent_as`: replaying the call as another sign-in would act for an account that never
+    /// asked. An unknown key (`None` on either side) proves nothing, so it is never retried; a
+    /// host that keeps the default [`Refresher::session_key`] gets no retry from this method.
     pub async fn renew_refused(&self, seen: Generation, sent_as: Option<&str>) -> Renewed {
+        if sent_as.is_none() {
+            return Renewed::NoRetry;
+        }
+        self.renew(seen, sent_as).await
+    }
+
+    /// [`Self::renew_refused`], except that two unknown session keys count as one session: the
+    /// policy [`Self::call_with_retry`] has always had, kept for hosts on the default
+    /// [`Refresher::session_key`].
+    async fn renew(&self, seen: Generation, sent_as: Option<&str>) -> Renewed {
         match self.ensure_fresh(Mode::After(seen)).await {
             Freshness::Current | Freshness::Refreshed
-                if self.refresher.session_key().as_deref() == sent_as =>
+                if self.refresher.remaining_ms().is_some()
+                    && self.refresher.session_key().as_deref() == sent_as =>
             {
                 Renewed::Retry
             }
@@ -251,7 +265,7 @@ impl<R: Refresher> Keeper<R> {
             && matches!(before, Freshness::Current | Freshness::Refreshed);
         match op().await {
             Err(error) if may_retry && classify(&error) == Classified::Unauthorized => {
-                match self.renew_refused(seen, sent_as.as_deref()).await {
+                match self.renew(seen, sent_as.as_deref()).await {
                     Renewed::Retry => op().await,
                     Renewed::NoRetry => Err(error),
                 }
@@ -445,14 +459,47 @@ mod tests {
         assert_eq!(attempts.get(), 1, "replayed under another session");
     }
 
+    /// Renewal returned `Retry` with no token held, and treated two unknown session keys as
+    /// proof of one session, so a call could replay under whatever sign-in came next.
+    #[test]
+    fn a_retry_needs_a_held_token_and_a_known_matching_session() {
+        let signed_out = keeper(None, &[]);
+        let seen = signed_out.generation();
+        signed_out.refresher().key.replace(Some("a".to_owned()));
+        assert_eq!(
+            block_on(signed_out.renew_refused(seen, Some("a"))),
+            Renewed::NoRetry
+        );
+
+        let unknown = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        let seen = unknown.generation();
+        assert_eq!(
+            block_on(unknown.renew_refused(seen, None)),
+            Renewed::NoRetry
+        );
+        assert_eq!(unknown.refresher().calls.get(), 0, "nothing to renew for");
+
+        let known = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        known.refresher().key.replace(Some("a".to_owned()));
+        let seen = known.generation();
+        assert_eq!(
+            block_on(known.renew_refused(seen, Some("a"))),
+            Renewed::Retry
+        );
+    }
+
     /// A refusal for a token another caller already renewed must not refresh again: the
     /// renewal that ran since the call was sent answers it.
     #[test]
     fn a_refusal_after_a_renewal_retries_without_refreshing() {
         let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        keeper.refresher().key.replace(Some("a".to_owned()));
         let seen = keeper.generation();
         keeper.note_external_refresh();
-        assert_eq!(block_on(keeper.renew_refused(seen, None)), Renewed::Retry);
+        assert_eq!(
+            block_on(keeper.renew_refused(seen, Some("a"))),
+            Renewed::Retry
+        );
         assert_eq!(keeper.refresher().calls.get(), 0);
     }
 
@@ -460,10 +507,11 @@ mod tests {
     #[test]
     fn concurrent_refusals_share_one_renewal() {
         let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        keeper.refresher().key.replace(Some("a".to_owned()));
         let seen = keeper.generation();
         let (first, second) = block_on(futures_util::future::join(
-            keeper.renew_refused(seen, None),
-            keeper.renew_refused(seen, None),
+            keeper.renew_refused(seen, Some("a")),
+            keeper.renew_refused(seen, Some("a")),
         ));
         assert_eq!((first, second), (Renewed::Retry, Renewed::Retry));
         assert_eq!(keeper.refresher().calls.get(), 1);
@@ -473,9 +521,10 @@ mod tests {
     fn a_renewal_that_fails_or_moves_session_is_not_retried() {
         for outcome in [RefreshOutcome::SignedOut, RefreshOutcome::Transient] {
             let keeper = keeper(Some(FRESH_TTL), &[outcome]);
+            keeper.refresher().key.replace(Some("a".to_owned()));
             let seen = keeper.generation();
             assert_eq!(
-                block_on(keeper.renew_refused(seen, None)),
+                block_on(keeper.renew_refused(seen, Some("a"))),
                 Renewed::NoRetry,
                 "{outcome:?}"
             );
