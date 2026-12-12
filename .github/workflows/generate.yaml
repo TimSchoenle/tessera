@@ -93,17 +93,25 @@ jobs:
       - name: Install pinned toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
 
-      # A release pull request moves the workspace version, which every `tessera-*` entry in the
-      # lockfile records.
-      - name: Resolve the lockfile
-        run: cargo fetch
+      # A release pull request moves the workspace version, which every `tessera-*` entry in a
+      # lockfile records. `bench/` and `examples/terrace/` are workspaces of their own that depend on
+      # the crates by path, so a change to the root manifest's dependencies outdates their lockfiles
+      # too, and ci.yml builds both with `--locked`. `fuzz/` commits no lockfile.
+      - name: Resolve the lockfiles
+        run: |
+          cargo fetch
+          cargo fetch --manifest-path bench/Cargo.toml
+          cargo fetch --manifest-path examples/terrace/Cargo.toml
 
       - name: Create Patch
         id: patch
         uses: TimSchoenle/actions/actions/common/create-patch@4407974a19e966be7066bb705d02e0c11d971fcc # tag=actions-common-create-patch-v2.1.5
         with:
           artifact_name: update-files-lockfiles
-          paths: 'Cargo.lock'
+          paths: >-
+            Cargo.lock
+            bench/Cargo.lock
+            examples/terrace/Cargo.lock
 
   # Deletes the [bans] skip entries cargo-deny reports as unnecessary, which `-D unnecessary-skip`
   # in ci.yml would otherwise fail on, so a dependency update that resolves a duplicate does not need a
