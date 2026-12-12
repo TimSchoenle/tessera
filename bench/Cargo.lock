@@ -2112,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-feed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "secrecy",
  "serde_json",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-memory"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tessera-core",
  "tessera-feed",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-sqlite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sqlx",
  "tessera-core",
@@ -2174,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "secrecy",
  "serde",
@@ -2189,7 +2189,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-tower"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "serde",
