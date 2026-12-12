@@ -3534,6 +3534,7 @@ dependencies = [
  "http",
  "secrecy",
  "serde",
+ "tessera-client",
  "tessera-core",
  "time",
  "tokio",

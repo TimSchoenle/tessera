@@ -42,4 +42,24 @@ mod tests {
         assert!(text(Challenge::InvalidToken).contains(r#"error="invalid_token""#));
         assert!(!text(Challenge::Unauthorized).contains("error="));
     }
+
+    /// The client half decides from these whether to refresh, re-prove or give up; a challenge
+    /// it misread would refresh a session that is gone or sign out one that is merely stale.
+    #[test]
+    fn the_client_reads_each_challenge_as_meant() {
+        use tessera_client::{Refusal, classify_challenge};
+        for (written, read) in [
+            (Challenge::Unauthorized, Refusal::Unauthenticated),
+            (Challenge::InvalidToken, Refusal::Stale),
+            (Challenge::InvalidProof, Refusal::InvalidProof),
+            (Challenge::UseNonce, Refusal::UseNonce),
+        ] {
+            let value = challenge(written);
+            assert_eq!(
+                classify_challenge(value.to_str().expect("ascii")),
+                Some(read),
+                "{written:?}"
+            );
+        }
+    }
 }

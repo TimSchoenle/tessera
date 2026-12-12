@@ -1,5 +1,6 @@
 //! Single-flight token refresh and the retry-once policy built on it.
 
+use crate::challenge::{Refusal, classify_401};
 use futures_util::lock::Mutex;
 use std::future::Future;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -89,6 +90,38 @@ pub enum Classified {
     Other,
 }
 
+impl Classified {
+    /// What a refresh can do about `refusal`: only a stale token is renewed. A proof or nonce
+    /// challenge is answered by a new proof instead, and an unauthenticated one by nothing.
+    #[must_use]
+    pub fn from_refusal(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Stale => Self::Unauthorized,
+            Refusal::UseNonce | Refusal::InvalidProof | Refusal::Unauthenticated => Self::Other,
+        }
+    }
+
+    /// [`Self::from_refusal`] for a response with `status` and these `WWW-Authenticate` values.
+    #[must_use]
+    pub fn from_response<'a>(status: u16, challenges: impl IntoIterator<Item = &'a str>) -> Self {
+        if status == 401 {
+            Self::from_refusal(classify_401(challenges))
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// What [`Keeper::renew_refused`] leaves a refused call to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renewed {
+    /// A token of the session that sent the call is in place: send it again, once.
+    Retry,
+    /// Return the refusal: the session is gone, the refresh failed, or the token now belongs to
+    /// another session.
+    NoRetry,
+}
+
 /// Whether a token with `remaining_ms` left should be refreshed now, given a `buffer_ms` lead.
 pub fn needs_refresh(remaining_ms: Option<f64>, buffer_ms: f64) -> bool {
     remaining_ms.is_none_or(|ms| ms <= buffer_ms)
@@ -175,6 +208,24 @@ impl<R: Refresher> Keeper<R> {
         }
     }
 
+    /// Renews a token the server refused, for a caller that sent it at `seen` under `sent_as`
+    /// (the [`Refresher::session_key`] then), and says whether the call may be sent again.
+    ///
+    /// Joins a refresh already running, and refreshes nothing when one completed since `seen`
+    /// and left a token not yet due: concurrent refusals of one stale token share one refresh.
+    /// A retry is allowed only for a renewal of the session that sent the call: replaying it as
+    /// another sign-in would act for an account that never asked.
+    pub async fn renew_refused(&self, seen: Generation, sent_as: Option<&str>) -> Renewed {
+        match self.ensure_fresh(Mode::After(seen)).await {
+            Freshness::Current | Freshness::Refreshed
+                if self.refresher.session_key().as_deref() == sent_as =>
+            {
+                Renewed::Retry
+            }
+            _ => Renewed::NoRetry,
+        }
+    }
+
     /// Runs `op`, freshening the token first, and once more after a refresh if the server
     /// refused the token it carried.
     ///
@@ -200,15 +251,9 @@ impl<R: Refresher> Keeper<R> {
             && matches!(before, Freshness::Current | Freshness::Refreshed);
         match op().await {
             Err(error) if may_retry && classify(&error) == Classified::Unauthorized => {
-                match self.ensure_fresh(Mode::After(seen)).await {
-                    // Only a renewal of the session that sent it: replaying the call as another
-                    // sign-in would act for an account that never asked.
-                    Freshness::Current | Freshness::Refreshed
-                        if self.refresher.session_key() == sent_as =>
-                    {
-                        op().await
-                    }
-                    _ => Err(error),
+                match self.renew_refused(seen, sent_as.as_deref()).await {
+                    Renewed::Retry => op().await,
+                    Renewed::NoRetry => Err(error),
                 }
             }
             result => result,
@@ -398,6 +443,75 @@ mod tests {
         ));
         assert_eq!(result, Err(401));
         assert_eq!(attempts.get(), 1, "replayed under another session");
+    }
+
+    /// A refusal for a token another caller already renewed must not refresh again: the
+    /// renewal that ran since the call was sent answers it.
+    #[test]
+    fn a_refusal_after_a_renewal_retries_without_refreshing() {
+        let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        let seen = keeper.generation();
+        keeper.note_external_refresh();
+        assert_eq!(block_on(keeper.renew_refused(seen, None)), Renewed::Retry);
+        assert_eq!(keeper.refresher().calls.get(), 0);
+    }
+
+    /// Two calls refused for one stale token: one refresh, and both may retry.
+    #[test]
+    fn concurrent_refusals_share_one_renewal() {
+        let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        let seen = keeper.generation();
+        let (first, second) = block_on(futures_util::future::join(
+            keeper.renew_refused(seen, None),
+            keeper.renew_refused(seen, None),
+        ));
+        assert_eq!((first, second), (Renewed::Retry, Renewed::Retry));
+        assert_eq!(keeper.refresher().calls.get(), 1);
+    }
+
+    #[test]
+    fn a_renewal_that_fails_or_moves_session_is_not_retried() {
+        for outcome in [RefreshOutcome::SignedOut, RefreshOutcome::Transient] {
+            let keeper = keeper(Some(FRESH_TTL), &[outcome]);
+            let seen = keeper.generation();
+            assert_eq!(
+                block_on(keeper.renew_refused(seen, None)),
+                Renewed::NoRetry,
+                "{outcome:?}"
+            );
+        }
+        let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        keeper.refresher().key.replace(Some("b".to_owned()));
+        let seen = keeper.generation();
+        assert_eq!(
+            block_on(keeper.renew_refused(seen, Some("a"))),
+            Renewed::NoRetry
+        );
+    }
+
+    /// A client that classified every `401` as refreshable refreshed and resent a call whose
+    /// session was gone, or whose proof only needed a nonce; only a stale token is renewed.
+    #[test]
+    fn only_a_stale_token_is_classified_for_a_refresh() {
+        assert_eq!(
+            Classified::from_response(401, [r#"DPoP error="invalid_token""#]),
+            Classified::Unauthorized
+        );
+        for challenge in [
+            r#"DPoP algs="ES256 EdDSA""#,
+            r#"DPoP error="use_dpop_nonce""#,
+            r#"DPoP error="invalid_dpop_proof""#,
+        ] {
+            assert_eq!(
+                Classified::from_response(401, [challenge]),
+                Classified::Other,
+                "{challenge}"
+            );
+        }
+        assert_eq!(
+            Classified::from_response(403, [r#"DPoP error="invalid_token""#]),
+            Classified::Other
+        );
     }
 
     #[test]
