@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0](https://github.com/TimSchoenle/tessera/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### Features
+
+* **client:** classify refusal challenges and renew a refused token ([#40](https://github.com/TimSchoenle/tessera/issues/40)) ([7b3fc3e](https://github.com/TimSchoenle/tessera/commit/7b3fc3e276fe27be1d1842ca069653e5bdaa36ca))
+
+
+### Dependencies
+
+* **deps:** lock file maintenance ([#29](https://github.com/TimSchoenle/tessera/issues/29)) ([2b9c003](https://github.com/TimSchoenle/tessera/commit/2b9c00356900ebdf5f2149ede96b6bacddca69aa))
+* **deps:** update rust crate getrandom to v0.4.4 ([#37](https://github.com/TimSchoenle/tessera/issues/37)) ([8052bb1](https://github.com/TimSchoenle/tessera/commit/8052bb16980cd6be49a2b1630aff15b62c51d7c9))
+* **deps:** update rust crate serde to v1.0.230 ([#39](https://github.com/TimSchoenle/tessera/issues/39)) ([d073b18](https://github.com/TimSchoenle/tessera/commit/d073b1892d70ea117946a51c4e97e7e9e6c874b7))
+* **deps:** update rust crate serde_json to v1.0.157 [security] ([#31](https://github.com/TimSchoenle/tessera/issues/31)) ([63dc82a](https://github.com/TimSchoenle/tessera/commit/63dc82a6cda4d67812f43df7df5794c9d3ee5196))
+
 ## 0.1.0 (2026-12-05)
 
 

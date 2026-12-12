@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 # One version for every crate: they are released together, under one tag. release-please moves it.
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Tim Schönle"]
 # Read by the README pipeline (`readme-variables`) for the one-line description; each crate has its own.
@@ -51,13 +51,13 @@ broken_intra_doc_links = "deny"
 unescaped_backticks = "warn"
 
 [workspace.dependencies]
-tessera-core = { path = "crates/core", version = "0.1.0" }
-tessera-tower = { path = "crates/tower", version = "0.1.0" }
-tessera-feed = { path = "crates/feed", version = "0.1.0" }
-tessera-memory = { path = "crates/memory", version = "0.1.0" }
-tessera-sqlite = { path = "crates/sqlite", version = "0.1.0" }
-tessera-testkit = { path = "crates/testkit", version = "0.1.0" }
-tessera-client = { path = "crates/client", version = "0.1.0" }
+tessera-core = { path = "crates/core", version = "0.2.0" }
+tessera-tower = { path = "crates/tower", version = "0.2.0" }
+tessera-feed = { path = "crates/feed", version = "0.2.0" }
+tessera-memory = { path = "crates/memory", version = "0.2.0" }
+tessera-sqlite = { path = "crates/sqlite", version = "0.2.0" }
+tessera-testkit = { path = "crates/testkit", version = "0.2.0" }
+tessera-client = { path = "crates/client", version = "0.2.0" }
 
 arc-swap = "1.7"
 axum = { version = "0.8", features = ["macros", "json", "query"] }
