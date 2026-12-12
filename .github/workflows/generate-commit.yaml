@@ -84,9 +84,11 @@ jobs:
 
       # The allowlist is every file a generator in generate.yaml writes, and nothing else:
       #
-      #   README.md   `render`
-      #   Cargo.lock  `lockfiles`
-      #   deny.toml   `cargo-deny-skips`
+      #   README.md                    `render`
+      #   Cargo.lock                   `lockfiles`
+      #   bench/Cargo.lock             `lockfiles`
+      #   examples/terrace/Cargo.lock  `lockfiles`
+      #   deny.toml                    `cargo-deny-skips`
       #
       # It gets the patch only when the check succeeded, so a skipped check leaves nothing to commit.
       - name: Commit The Generated Files
@@ -98,5 +100,7 @@ jobs:
           allowed_paths: >-
             README.md
             Cargo.lock
+            bench/Cargo.lock
+            examples/terrace/Cargo.lock
             deny.toml
           commit_message: 'chore: update generated files'
