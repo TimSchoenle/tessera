@@ -485,7 +485,7 @@ jobs:
           version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: wasm-bindgen@${{ steps.wasm_bindgen.outputs.version }}
       # The runner image ships both browsers and their drivers; the test runner picks the browser
@@ -593,7 +593,7 @@ jobs:
         with:
           toolchain: nightly
           components: clippy, rust-src
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-fuzz
       - name: Replay the corpus
