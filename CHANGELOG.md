@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.1](https://github.com/TimSchoenle/tessera/compare/v0.2.0...v0.2.1) (2026-12-19)
+
+
+### Dependencies
+
+* **deps:** update rust crate httpdate to v1.0.4 ([#52](https://github.com/TimSchoenle/tessera/issues/52)) ([a5e1230](https://github.com/TimSchoenle/tessera/commit/a5e1230e147948220626509ffefb6ff250c20275))
+* **deps:** update rust crate rand to v0.10.5 ([#44](https://github.com/TimSchoenle/tessera/issues/44)) ([6f5c62e](https://github.com/TimSchoenle/tessera/commit/6f5c62ec7b9b2062a41ce63168447aae4d5e958b))
+* **deps:** update rust crate tokio to v1.54.2 ([#48](https://github.com/TimSchoenle/tessera/issues/48)) ([40b7ad0](https://github.com/TimSchoenle/tessera/commit/40b7ad0254d7f2a91edf7103c5aad345444f5774))
+* **deps:** update rust crate tracing to v0.1.45 ([#54](https://github.com/TimSchoenle/tessera/issues/54)) ([cbd8d0e](https://github.com/TimSchoenle/tessera/commit/cbd8d0ec669ae20f277015c6f606c1480e566848))
+
 ## [0.2.0](https://github.com/TimSchoenle/tessera/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
