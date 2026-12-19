@@ -3327,8 +3327,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-describe"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.0#7f5ad2affe3fb0e9000b519473787be64b23fc41"
+version = "1.1.1"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.1#dc7f121256d04509b176b2b2a761b1aa2463a962"
 dependencies = [
  "serde",
  "serde_json",
@@ -3337,8 +3337,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-describe-macros"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.0#7f5ad2affe3fb0e9000b519473787be64b23fc41"
+version = "1.1.1"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.1.1#dc7f121256d04509b176b2b2a761b1aa2463a962"
 dependencies = [
  "proc-macro2",
  "quote",
