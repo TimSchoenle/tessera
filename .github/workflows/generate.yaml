@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
 
       # A release pull request moves the workspace version, which every `tessera-*` entry in a
       # lockfile records. `bench/` and `examples/terrace/` are workspaces of their own that depend on
@@ -144,7 +144,7 @@ jobs:
 
       # cargo-deny reads the graph through `cargo metadata`.
       - name: Install pinned toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
 
       # The release cargo-deny-action runs in ci.yml: another release can disagree about which skip
       # entries are unnecessary.
