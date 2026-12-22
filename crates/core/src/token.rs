@@ -595,7 +595,7 @@ mod tests {
         let confused = encode(
             &hs,
             &claims,
-            &EncodingKey::from_secret(keys.current().jwk().as_bytes()),
+            &EncodingKey::from_secret(keys.current().jwk().as_bytes()).expect("non-empty"),
         )
         .expect("encode");
         assert_eq!(
