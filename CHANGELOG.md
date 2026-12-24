@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.2](https://github.com/TimSchoenle/tessera/compare/v0.2.1...v0.2.2) (2026-12-24)
+
+
+### Dependencies
+
+* **deps:** update rust crate jsonwebtoken to v12 ([#26](https://github.com/TimSchoenle/tessera/issues/26)) ([f75be1a](https://github.com/TimSchoenle/tessera/commit/f75be1a8d3775290133887c956fe35098e7178bd))
+* **deps:** update rust crate testcontainers-modules to v0.16.0 ([#50](https://github.com/TimSchoenle/tessera/issues/50)) ([3a45b89](https://github.com/TimSchoenle/tessera/commit/3a45b894182f4d3d9f13aab978c7f718321b5abc))
+* **deps:** update rust crate tokio to v1.55.0 ([#62](https://github.com/TimSchoenle/tessera/issues/62)) ([55ec0a6](https://github.com/TimSchoenle/tessera/commit/55ec0a69ce144252d6dc2f7884ee606164bf91f5))
+
 ## [0.2.1](https://github.com/TimSchoenle/tessera/compare/v0.2.0...v0.2.1) (2026-12-19)
 
 
