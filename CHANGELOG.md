@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.2](https://github.com/TimSchoenle/tessera/compare/v0.2.1...v0.2.2) (2026-12-29)
+
+
+### Dependencies
+
+* **deps:** lock file maintenance ([#74](https://github.com/TimSchoenle/tessera/issues/74)) ([62703d6](https://github.com/TimSchoenle/tessera/commit/62703d669eff361fdbd6c4c38d8e1cd818511b2b))
+* **deps:** update rust crate axum-extra to v0.12.7 ([#66](https://github.com/TimSchoenle/tessera/issues/66)) ([648d9d6](https://github.com/TimSchoenle/tessera/commit/648d9d627a99da136c8154dcf6170a8ce93e864d))
+* **deps:** update rust crate jsonwebtoken to v12 ([#26](https://github.com/TimSchoenle/tessera/issues/26)) ([f75be1a](https://github.com/TimSchoenle/tessera/commit/f75be1a8d3775290133887c956fe35098e7178bd))
+* **deps:** update rust crate testcontainers-modules to v0.16.0 ([#50](https://github.com/TimSchoenle/tessera/issues/50)) ([3a45b89](https://github.com/TimSchoenle/tessera/commit/3a45b894182f4d3d9f13aab978c7f718321b5abc))
+* **deps:** update rust crate thiserror to v2.0.24 ([#69](https://github.com/TimSchoenle/tessera/issues/69)) ([f82b145](https://github.com/TimSchoenle/tessera/commit/f82b145ff10765ab5d7503a45c2bc6dda89e6521))
+* **deps:** update rust crate tokio to v1.55.0 ([#62](https://github.com/TimSchoenle/tessera/issues/62)) ([55ec0a6](https://github.com/TimSchoenle/tessera/commit/55ec0a69ce144252d6dc2f7884ee606164bf91f5))
+* **deps:** update rust crate uuid to v1.30.0 ([#70](https://github.com/TimSchoenle/tessera/issues/70)) ([d79f861](https://github.com/TimSchoenle/tessera/commit/d79f861aef8aa42b68a89c8a785e7815b597bec6))
+* **deps:** update wasm-bindgen ([#73](https://github.com/TimSchoenle/tessera/issues/73)) ([4812f07](https://github.com/TimSchoenle/tessera/commit/4812f07c579c5d877896a765431180752033e108))
+
 ## [0.2.1](https://github.com/TimSchoenle/tessera/compare/v0.2.0...v0.2.1) (2026-12-19)
 
 

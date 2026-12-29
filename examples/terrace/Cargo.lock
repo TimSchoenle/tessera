@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arc-swap",
  "base64",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-feed"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "secrecy",
  "serde",
