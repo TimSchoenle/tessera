@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.3](https://github.com/TimSchoenle/tessera/compare/v0.2.2...v0.2.3) (2027-01-02)
+
+
+### Dependencies
+
+* **deps:** update rust crate thiserror to v2.0.26 ([#78](https://github.com/TimSchoenle/tessera/issues/78)) ([794349e](https://github.com/TimSchoenle/tessera/commit/794349e2e6d6adaed239ccda527e720a04c44f7a))
+* **deps:** update rust crate thiserror to v2.0.27 ([#81](https://github.com/TimSchoenle/tessera/issues/81)) ([9992114](https://github.com/TimSchoenle/tessera/commit/99921144b5a8cbdd8b0fd11f4362b80db8beaf16))
+
 ## [0.2.2](https://github.com/TimSchoenle/tessera/compare/v0.2.1...v0.2.2) (2026-12-29)
 
 
