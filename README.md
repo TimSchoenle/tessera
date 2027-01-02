@@ -38,8 +38,8 @@ application.
 
 ```toml
 [dependencies]
-tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.2" }
-tessera-memory = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.2" }
+tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.3" }
+tessera-memory = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.3" }
 ```
 
 The example is a complete application in memory: sign-in with a `DPoP` proof, a protected route,
@@ -87,8 +87,8 @@ of them.
 
 ```toml
 [dependencies]
-tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.2" }
-tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.2" }
+tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.3" }
+tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.3" }
 ```
 
 | Crate | Take it for |
